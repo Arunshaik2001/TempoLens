@@ -104,7 +104,7 @@ class Tracker:
             domains = {b["id"] if b["kind"] == "site" else "app:" + b["id"]
                        for b in result["buckets"].values() if b["kind"] in ("site", "app")}
             domains.update("app:" + app["id"] for app in result["inventory"])
-            for domain in sorted(domains, key=lambda d: (not d.startswith("app:"), d))[:300]:
+            for domain in sorted(domains, key=lambda d: (d.startswith("app:"), d))[:300]:
                 path = ROOT / "Icons" / (hashlib.sha256(domain.lower().encode()).hexdigest() + ".png")
                 if path.exists() and path.stat().st_size <= 16384:
                     icons[domain] = base64.b64encode(path.read_bytes()).decode()
@@ -128,9 +128,12 @@ class Tracker:
                     for tab in report.get("tabs", []):
                         if tab.get("icon"):
                             data = base64.b64decode(tab["icon"], validate=True)
-                            if len(data) <= 16384:
+                            if data.startswith(bytes.fromhex("89504e470d0a1a0a")) and len(data) <= 16384:
                                 target = ROOT / "Icons" / (hashlib.sha256(tab["domain"].lower().encode()).hexdigest() + ".png")
-                                if not target.exists(): target.write_bytes(data)
+                                if not target.exists() or target.read_bytes() != data:
+                                    temp = target.with_suffix("." + uuid.uuid4().hex + ".tmp")
+                                    temp.write_bytes(data)
+                                    temp.replace(target)
             except (ValueError, KeyError, OSError, TypeError):
                 pass
             finally:

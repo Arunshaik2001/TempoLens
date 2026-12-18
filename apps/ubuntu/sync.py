@@ -96,7 +96,7 @@ class SyncServer:
                                 image = base64.b64decode(encoded, validate=True)
                                 if not image.startswith(bytes.fromhex("89504e470d0a1a0a")) or len(image) > 16384: continue
                                 path = icon_dir / (hashlib.sha256(domain.lower().encode()).hexdigest() + ".png")
-                                if not path.exists() or (domain.startswith("app:") and path.read_bytes() != image):
+                                if not path.exists() or path.read_bytes() != image:
                                     tmp = path.with_suffix("." + uuid.uuid4().hex + ".tmp")
                                     tmp.write_bytes(image)
                                     tmp.replace(path)

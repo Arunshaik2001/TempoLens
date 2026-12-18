@@ -22,6 +22,8 @@ Launch TempoLens from the application menu. In Settings, the GNOME activity brid
 
 Open TempoLens → Browsers → Open extension folder. In Brave open brave://extensions or in Chrome open chrome://extensions. Enable Developer mode, choose Load unpacked, and select the browser-extension folder shown by TempoLens. Open the extension popup and select the correct browser name if needed. Private windows are excluded.
 
+If a site icon is missing, open its tab, then open the TempoLens browser popup and choose **Improve icons for open tabs**. The browser may ask for access to the icon servers used by the currently open tabs. This is optional. TempoLens also uses the browser's local favicon cache without this permission. Icons for sites no longer open can be recovered when you revisit them. No external icon service is used.
+
 These instructions target normal Brave and Chrome installations. For Snap Brave, start Brave once, then run `/usr/bin/python3 repair-browser.py` after each install or update. Reload the extension. The separate host uses ~/snap/brave/common/tempolens and keeps Snap confinement enabled.
 
 ## Sync with Mac
@@ -41,3 +43,7 @@ Ubuntu is the sync server. When it is offline, the Mac keeps its last received s
 Foreground time stops after the idle threshold. Background time includes running apps and open website domains while the session is awake and unlocked. Time can overlap across devices and background items. Combined foreground totals represent the sum of device time. Website time is already included in browser app time. Each device uses its local calendar and hour.
 
 The GNOME bridge exposes application IDs and focus, and the tracker samples every two seconds. Some apps without GNOME windows may not appear in the running app list. If the bridge is unavailable, app tracking pauses. Browser tab state updates on browser events and a roughly one minute heartbeat. Browser and Ubuntu integration still need validation on an Ubuntu desktop.
+
+## Appearance and motion
+
+The dashboard uses GTK 4 and libadwaita with light, dark and system themes. Switches, navigation and report changes use eased 460 ms transitions. GTK's system animation setting is respected. The browser popup also respects reduced-motion preferences.

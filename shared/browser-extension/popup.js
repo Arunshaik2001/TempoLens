@@ -29,3 +29,25 @@ el("browser").addEventListener("change", async () => {
 el("refresh").addEventListener("click", refresh);
 chrome.storage.onChanged.addListener(render);
 render();
+
+let iconOrigins = [];
+async function prepareIconAccess() {
+  const tabs = await chrome.tabs.query({});
+  const origins = new Set();
+  for (const tab of tabs) {
+    if (tab.incognito || !tab.favIconUrl) continue;
+    try {
+      const u = new URL(tab.favIconUrl);
+      if (["http:", "https:"].includes(u.protocol)) origins.add(u.origin + "/*");
+    } catch (_) {}
+  }
+  iconOrigins = [...origins];
+}
+el("icons").addEventListener("click", async () => {
+  try {
+    if (iconOrigins.length && !await chrome.permissions.request({origins:iconOrigins})) return;
+    await chrome.runtime.sendMessage({type:"refresh-icons"});
+    el("hint").textContent = "Website icons refreshed.";
+  } catch (_) { el("hint").textContent = "Could not refresh website icons."; }
+});
+prepareIconAccess().catch(() => {});
