@@ -17,7 +17,7 @@ for dimension in 16 32 128 256 512; do
 done
 iconutil -c icns "$scratch/TempoLens.iconset" -o "$contents/Resources/TempoLens.icns"
 swiftc -O "$project_dir/Sources/Host.swift" -o "$contents/Resources/bin/tempolens-host"
-swiftc -O -parse-as-library "$project_dir/Sources/Tracker.swift" "$project_dir/Sources/Sync.swift" "$project_dir/Sources/Design.swift" "$project_dir/Sources/Views.swift" "$project_dir/Sources/App.swift" -framework SwiftUI -framework AppKit -o "$contents/MacOS/TempoLens"
+swiftc -O -parse-as-library "$project_dir/Sources/Tracker.swift" "$project_dir/Sources/Sync.swift" "$project_dir/Sources/SyncDelta.swift" "$project_dir/Sources/DeltaStore.swift" "$project_dir/Sources/Design.swift" "$project_dir/Sources/Views.swift" "$project_dir/Sources/App.swift" -framework SwiftUI -framework AppKit -o "$contents/MacOS/TempoLens"
 rm -rf "$contents/Resources/extension"
 cp -R "$extension_dir" "$contents/Resources/extension"
 cat > "$contents/Info.plist" <<'PLIST'
@@ -29,8 +29,8 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>TempoLens</string>
 <key>CFBundleExecutable</key><string>TempoLens</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3.4</string>
-<key>CFBundleVersion</key><string>20</string>
+<key>CFBundleShortVersionString</key><string>0.3.5</string>
+<key>CFBundleVersion</key><string>21</string>
 <key>CFBundleIconFile</key><string>TempoLens</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSAppTransportSecurity</key><dict>
