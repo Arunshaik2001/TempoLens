@@ -45,6 +45,9 @@ struct BrandMark: View {
 final class IconStore {
     static let shared = IconStore()
     private let cache = NSCache<NSString, NSImage>()
+    private var encodedCache: [String: String] = [:]
+    private var retryAfter: [String: Date] = [:]
+    private var captureRetryAfter: [String: Date] = [:]
     private let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("TempoLens/Icons", isDirectory: true)
     private func location(_ domain: String) -> URL {
@@ -61,12 +64,17 @@ final class IconStore {
                 try data.write(to: destination, options: .atomic)
                 cache.setObject(image, forKey: domain as NSString)
             }
+            encodedCache[domain.lowercased()] = encoded
+            retryAfter.removeValue(forKey: domain.lowercased())
         } catch {}
     }
     private var captured = Set<String>()
     func capture(_ id: String, running: NSRunningApplication? = nil) {
         let key = "app:" + id
         if captured.contains(key) { return }
+        if let retry = captureRetryAfter[key.lowercased()], retry > Date() { return }
+        // Avoid repeated icon lookups for missing applications.
+        captureRetryAfter[key.lowercased()] = Date().addingTimeInterval(3600)
         let workspace = NSWorkspace.shared
         let url = running?.bundleURL ?? workspace.urlForApplication(withBundleIdentifier: id)
         guard let icon = running?.icon ?? url.map({ workspace.icon(forFile: $0.path) }) else { return }
@@ -82,17 +90,30 @@ final class IconStore {
         guard let png = bitmap.representation(using: .png, properties: [:]), png.count <= 16384 else { return }
         store(png.base64EncodedString(), domain: key)
         captured.insert(key)
+        captureRetryAfter.removeValue(forKey: key.lowercased())
     }
-    func export(_ buckets: [String: Bucket]) -> [String: String] {
+    private func encodedIcon(_ domain: String) -> String? {
+        let key = domain.lowercased()
+        if let cached = encodedCache[key] { return cached }
+        if let retry = retryAfter[key], retry > Date() { return nil }
+        guard let data = try? Data(contentsOf: location(domain)), data.count <= 16384 else {
+            retryAfter[key] = Date().addingTimeInterval(3600)
+            return nil
+        }
+        let encoded = data.base64EncodedString()
+        encodedCache[key] = encoded
+        return encoded
+    }
+    func export(_ buckets: [String: Bucket], inventory: [InstalledApp]) -> [String: String] {
         var result: [String: String] = [:]
-        let apps = Set(buckets.values.filter { $0.kind == "app" }.map { $0.id })
-        for id in apps { capture(id) }
+        let apps = Set(buckets.values.filter { $0.kind == "app" }.map { $0.id } + inventory.map { $0.id })
         let sites = Set(buckets.values.filter { $0.kind == "site" }.map { $0.id })
         for domain in sites.sorted() + apps.sorted().map({ "app:" + $0 }) {
             if result.count >= 300 { break }
-            if let data = try? Data(contentsOf: location(domain)), data.count <= 16384 {
-                result[domain] = data.base64EncodedString()
+            if domain.hasPrefix("app:") && encodedIcon(domain) == nil {
+                capture(String(domain.dropFirst(4)))
             }
+            if let encoded = encodedIcon(domain) { result[domain] = encoded }
         }
         return result
     }
