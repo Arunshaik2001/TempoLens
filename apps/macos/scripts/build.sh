@@ -29,8 +29,8 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>TempoLens</string>
 <key>CFBundleExecutable</key><string>TempoLens</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.5</string>
-<key>CFBundleVersion</key><string>11</string>
+<key>CFBundleShortVersionString</key><string>0.2.6</string>
+<key>CFBundleVersion</key><string>12</string>
 <key>CFBundleIconFile</key><string>TempoLens</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

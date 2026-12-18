@@ -18,6 +18,11 @@ struct Shell: View {
     @EnvironmentObject var tracker: Tracker
     @State private var page: SectionPage = .today
     @State private var date = Date()
+    @AppStorage("appearance") private var appearance = "System"
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var colorScheme: ColorScheme? {
+        appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil
+    }
     var body: some View {
         HStack(spacing: 0) {
             sidebar
@@ -37,7 +42,7 @@ struct Shell: View {
             }.background(Ink.bg)
         }
         .frame(minWidth: 930, minHeight: 650)
-        .foregroundStyle(Ink.text).preferredColorScheme(.dark)
+        .foregroundStyle(Ink.text).preferredColorScheme(colorScheme)
         .background(Ink.bg)
     }
     var sidebar: some View {
@@ -52,7 +57,7 @@ struct Shell: View {
             Eyebrow(title: "Workspace").padding(.horizontal, 20).padding(.bottom, 10)
             ForEach(SectionPage.allCases) { item in
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { page = item }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { page = item }
                     if item == .today { date = Date() }
                 } label: {
                     HStack(spacing: 12) {
@@ -117,20 +122,15 @@ struct Shell: View {
                         get: { reportExpanded.contains(device) },
                         set: { if $0 { reportExpanded.insert(device) } else { reportExpanded.remove(device) } }
                     )) {
-                        HStack(alignment: .top, spacing: 16) {
-                            ranking("Applications", icon: "square.stack.3d.up", rows: apps.filter { $0.deviceID == device }, tint: Ink.accent)
-                            ranking("Websites", icon: "globe", rows: sites.filter { $0.deviceID == device }, tint: Ink.blue)
-                        }.padding(.top, 12)
+                        rankingPair(apps.filter { $0.deviceID == device }, sites.filter { $0.deviceID == device })
+                            .padding(.top, 12)
                     } label: {
                         Label(deviceTitle(device), systemImage: device == "local" ? "laptopcomputer" : "desktopcomputer")
                             .font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.text)
                     }.padding(16).panel()
                 }
             } else {
-                HStack(alignment: .top, spacing: 16) {
-                    ranking("Applications", icon: "square.stack.3d.up", rows: apps, tint: Ink.accent)
-                    ranking("Websites", icon: "globe", rows: sites, tint: Ink.blue)
-                }
+                rankingPair(apps, sites)
             }
             HStack(spacing: 8) {
                 Image(systemName: "info.circle").foregroundStyle(Ink.muted)
@@ -171,9 +171,21 @@ struct Shell: View {
         }.padding(24).frame(maxWidth: .infinity, minHeight: 175, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: 20).fill(LinearGradient(colors: [
-                    Color(red: 0.16, green: 0.15, blue: 0.26), Ink.card
+                    Ink.accent.opacity(0.15), Ink.card
                 ], startPoint: .topLeading, endPoint: .bottomTrailing))
             }.overlay(RoundedRectangle(cornerRadius: 20).stroke(Ink.accent.opacity(0.20)))
+    }
+    func rankingPair(_ apps: [ActivityRow], _ sites: [ActivityRow]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 16) {
+                ranking("Applications", icon: "square.stack.3d.up", rows: apps, tint: Ink.accent).frame(minWidth: 280)
+                ranking("Websites", icon: "globe", rows: sites, tint: Ink.blue).frame(minWidth: 280)
+            }
+            VStack(alignment: .leading, spacing: 16) {
+                ranking("Applications", icon: "square.stack.3d.up", rows: apps, tint: Ink.accent)
+                ranking("Websites", icon: "globe", rows: sites, tint: Ink.blue)
+            }
+        }
     }
     func ranking(_ title: String, icon: String, rows: [ActivityRow], tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -209,8 +221,9 @@ struct Shell: View {
                             Capsule().fill(Ink.line)
                             Capsule().fill(tint.opacity(0.8))
                                 .frame(width: max(3, geo.size.width * row.total / max(1, rows.first?.total ?? 1)))
-                        }.frame(height: 3)
+                        }.frame(height: 4)
                     }
+                    .help(row.name + " · " + exactDuration(row.total))
                 }
             }
         }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).panel()
@@ -386,6 +399,12 @@ struct Shell: View {
         VStack(alignment: .leading, spacing: 18) {
             heading("Settings", "Control tracking and local data.")
             syncSettings
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Appearance").font(.system(size: 16, weight: .semibold))
+                Picker("Theme", selection: $appearance) {
+                    ForEach(["System", "Light", "Dark"], id: \.self) { Text($0).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+            }.padding(20).panel()
             VStack(alignment: .leading, spacing: 8) {
                 Text("Menu bar tracking").font(.system(size: 16, weight: .semibold))
                 Text("Closing or quitting the dashboard keeps tracking active. Use Stop Tracker in the menu bar to end tracking.")
@@ -420,26 +439,55 @@ struct Shell: View {
 }
 struct HourChart: View {
     let hours: [Double]
+    @State private var hoveredHour: Int?
+    @State private var revealed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func hourLabel(_ hour: Int) -> String {
+        String(format: "%02d:00–%02d:00", hour, hour + 1)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             GeometryReader { geo in
                 let maxValue = max(60, hours.max() ?? 0)
-                ZStack(alignment: .bottom) {
+                let width = max(1, (geo.size.width - 3 * 23) / 24)
+                ZStack(alignment: .bottomLeading) {
                     VStack(spacing: 0) {
                         ForEach(0..<4) { _ in
-                            Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
+                            Rectangle().fill(Ink.line).frame(height: 1)
                             Spacer(minLength: 0)
                         }
-                        Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
+                        Rectangle().fill(Ink.line).frame(height: 1)
                     }
                     HStack(alignment: .bottom, spacing: 3) {
                         ForEach(0..<24) { hour in
                             RoundedRectangle(cornerRadius: 3)
                                 .fill(LinearGradient(colors: [Ink.accent, Ink.accent.opacity(0.48)], startPoint: .top, endPoint: .bottom))
-                                .opacity(hours[hour] > 0 ? 1 : 0.13)
-                                .frame(height: max(3, (geo.size.height - 5) * hours[hour] / maxValue))
-                                .frame(maxWidth: .infinity)
+                                .opacity(hoveredHour == hour ? 1 : hours[hour] > 0 ? 0.85 : 0.18)
+                                .frame(width: width, height: max(3, (geo.size.height - 5) * hours[hour] / maxValue))
+                                .scaleEffect(x: 1, y: revealed ? 1 : 0.05, anchor: .bottom)
                         }
+                    }
+                    if let hour = hoveredHour {
+                        let text = hourLabel(hour) + " · " + exactDuration(hours[hour])
+                        Text(text)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Ink.text)
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(.regularMaterial, in: Capsule())
+                            .fixedSize()
+                            .position(x: min(max(80, CGFloat(hour) * (width + 3) + width / 2), max(80, geo.size.width - 80)),
+                                      y: 12)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point):
+                        hoveredHour = min(23, max(0, Int(point.x / (width + 3))))
+                    case .ended: hoveredHour = nil
                     }
                 }
             }.frame(height: 91)
@@ -447,5 +495,9 @@ struct HourChart: View {
                 Text("00:00"); Spacer(); Text("06:00"); Spacer(); Text("12:00"); Spacer(); Text("18:00"); Spacer(); Text("24:00")
             }.font(.system(size: 9, weight: .medium, design: .rounded)).foregroundStyle(Ink.muted)
         }
+        .onAppear {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.36)) { revealed = true }
+        }
+        .accessibilityLabel("Hourly foreground activity")
     }
 }

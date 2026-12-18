@@ -3,15 +3,22 @@ import AppKit
 import CryptoKit
 
 enum Ink {
-    static let bg = Color(red: 0.064, green: 0.071, blue: 0.10)
-    static let side = Color(red: 0.09, green: 0.10, blue: 0.14)
-    static let card = Color(red: 0.105, green: 0.115, blue: 0.16)
-    static let line = Color.white.opacity(0.09)
-    static let text = Color(red: 0.93, green: 0.94, blue: 0.98)
-    static let muted = Color(red: 0.59, green: 0.62, blue: 0.72)
-    static let accent = Color(red: 0.69, green: 0.61, blue: 1)
-    static let mint = Color(red: 0.40, green: 0.83, blue: 0.70)
-    static let blue = Color(red: 0.40, green: 0.66, blue: 0.99)
+    private static func adaptive(_ dark: (Double, Double, Double), _ light: (Double, Double, Double)) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let rgb = isDark ? dark : light
+            return NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
+        })
+    }
+    static let bg = adaptive((0.064, 0.071, 0.10), (0.965, 0.965, 0.985))
+    static let side = adaptive((0.09, 0.10, 0.14), (0.935, 0.935, 0.965))
+    static let card = adaptive((0.105, 0.115, 0.16), (1, 1, 1))
+    static let line = adaptive((0.16, 0.17, 0.22), (0.86, 0.86, 0.91))
+    static let text = adaptive((0.93, 0.94, 0.98), (0.15, 0.14, 0.22))
+    static let muted = adaptive((0.59, 0.62, 0.72), (0.39, 0.39, 0.49))
+    static let accent = adaptive((0.69, 0.61, 1), (0.39, 0.28, 0.80))
+    static let mint = adaptive((0.40, 0.83, 0.70), (0.12, 0.55, 0.43))
+    static let blue = adaptive((0.40, 0.66, 0.99), (0.18, 0.42, 0.83))
 }
 struct Panel: ViewModifier {
     func body(content: Content) -> some View {
@@ -151,4 +158,11 @@ struct Eyebrow: View {
 struct StatusDot: View {
     var color: Color = Ink.mint
     var body: some View { Circle().fill(color).frame(width: 7, height: 7).shadow(color: color.opacity(0.45), radius: 4) }
+}
+
+func exactDuration(_ value: Double) -> String {
+    let seconds = Int(max(0, value))
+    let hours = seconds / 3600
+    let minutes = (seconds % 3600) / 60
+    return (hours > 0 ? "\(hours)h " : "") + (hours > 0 || minutes > 0 ? "\(minutes)m " : "") + "\(seconds % 60)s"
 }
