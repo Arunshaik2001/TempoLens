@@ -22,6 +22,16 @@ def duration(value):
     minutes = seconds // 60
     return f"{minutes // 60}h {minutes % 60}m" if minutes >= 60 else f"{minutes}m" if minutes else f"{seconds}s"
 
+def exact_time(value):
+    hours, seconds = divmod(max(0, int(value)), 3600)
+    minutes, seconds = divmod(seconds, 60)
+    return (f"{hours}h " if hours else "") + (f"{minutes}m " if hours or minutes else "") + f"{seconds}s"
+
+
+def hour_at(x, width):
+    return max(0, min(23, int((x + 1.5) * 24 / (width + 3))))
+
+
 def label(text, style=None, xalign=0):
     w = Gtk.Label(label=str(text), xalign=xalign)
     if style: w.add_css_class(style)
@@ -63,6 +73,12 @@ window, .root { background: #f5f5fa; color: #252638; }
 .dark .muted { color: #a0a5bd; }
 .eyebrow { color: #696580; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
 .dark .eyebrow { color: #aaa5c6; }
+.time-tip { background: #27233e; color: #ffffff; padding: 7px 12px;
+    border-radius: 10px; font-size: 12px; font-weight: 600; }
+.dark .time-tip { background: #eeeaff; color: #252039; }
+.nav { transition: background-color 150ms ease-out, color 150ms ease-out; }
+progressbar progress { transition: background-color 150ms ease-out; }
+progressbar:hover progress { background: #7955dc; }
 .nav { padding: 10px 12px; border-radius: 10px; }
 .nav { border: none; background: transparent; box-shadow: none; }
 .nav:hover { background: alpha(#a995ff, 0.13); }
@@ -82,6 +98,11 @@ class TempoApp(Adw.Application):
         self.page = "Today"
         self.scope = "all"
         self.expanded_devices = {"local"}
+        self.expanded_reports = {"local"}
+        self.compact_lists = False
+        self.tip_owner = None
+        self.last_view = None
+        self.bar_targets = []
         self.kind = "app"
         self.search = ""
         self.theme = "System"
@@ -156,9 +177,83 @@ class TempoApp(Adw.Application):
                 self.sidebar.append(b)
                 if name == self.page: b.set_active(True)
             self.scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
-            self.root.append(self.scroll)
+            self.setup_overlay()
+            self.root.append(self.overlay)
+            self.scroll.get_hadjustment().connect("notify::page-size", self.resize_lists)
             self.render()
         self.window.present()
+
+    def setup_overlay(self):
+        self.overlay = Gtk.Overlay(hexpand=True, vexpand=True)
+        self.overlay.set_child(self.scroll)
+        self.tip_layer = Gtk.Fixed(can_target=False, can_focus=False)
+        self.overlay.add_overlay(self.tip_layer)
+        self.overlay.set_clip_overlay(self.tip_layer, True)
+        self.tip = label("", "time-tip", 0.5)
+        self.tip.set_can_target(False)
+        self.tip.set_ellipsize(3)
+        self.tip.set_max_width_chars(50)
+        self.tip.set_justify(Gtk.Justification.CENTER)
+        self.tip_layer.put(self.tip, 0, 0)
+        self.tip.set_visible(False)
+        for adj in (self.scroll.get_vadjustment(), self.scroll.get_hadjustment()):
+            adj.connect("value-changed", lambda *_: self.hide_tip())
+
+    def hide_tip(self, owner=None):
+        if owner is not None and owner is not self.tip_owner: return
+        if self.tip_owner is not None:
+            self.tip_owner.queue_draw()
+            self.tip_owner = None
+            self.tip.set_visible(False)
+
+    def show_tip(self, owner, x, y, text):
+        pos = owner.translate_coordinates(self.tip_layer, x, y)
+        if not pos: return
+        left, top = pos[-2:]
+        self.tip_owner = owner
+        if self.tip.get_text() != text or not self.tip.get_visible():
+            self.tip.set_text(text)
+            self.tip.set_visible(True)
+            self.tip.set_size_request(-1, -1)
+            self.tip_width = min(self.tip.measure(Gtk.Orientation.HORIZONTAL, -1).natural,
+                                 max(1, self.overlay.get_width() - 12))
+            self.tip.set_size_request(self.tip_width, -1)
+        width = self.tip_width
+        height = self.tip.measure(Gtk.Orientation.VERTICAL, width).natural
+        left = min(max(6, left - width / 2), max(6, self.overlay.get_width() - width - 6))
+        top = top - height - 8 if top >= height + 8 else top + 10
+        self.tip_layer.move(self.tip, round(left), round(top))
+
+    def bind_bar(self, widget, hover):
+        motion = Gtk.EventControllerMotion.new()
+        motion.connect("motion", lambda _, x, y: hover(widget, x))
+        motion.connect("enter", lambda _, x, y: hover(widget, x))
+        motion.connect("leave", lambda *_: self.hide_tip(widget))
+        widget.connect("unmap", lambda *_: self.hide_tip(widget))
+        widget.add_controller(motion)
+
+    def animate_view(self, body):
+        if not Gtk.Settings.get_default().get_property("gtk-enable-animations"): return
+        targets = self.bar_targets
+        chart = self.hour_chart
+        start = GLib.get_monotonic_time()
+        body.set_opacity(0.55)
+        for bar, _ in targets: bar.set_fraction(0)
+        if chart is not None: chart.reveal = 0
+
+        def tick(widget, clock):
+            elapsed = max(0, clock.get_frame_time() - start)
+            fade = min(1, elapsed / 175000)
+            widget.set_opacity(1 - 0.45 * (1 - fade) ** 3)
+            t = min(1, elapsed / 360000)
+            amount = 1 - (1 - t) ** 3
+            if chart is not None:
+                chart.reveal = amount
+                chart.queue_draw()
+            for bar, fraction in targets: bar.set_fraction(amount * fraction)
+            return t < 1
+
+        body.add_tick_callback(tick)
 
     def hide_window(self, *_):
         self.tracker.save()
@@ -183,6 +278,7 @@ class TempoApp(Adw.Application):
         if hasattr(self, "scroll"): self.render()
 
     def refresh(self):
+        if self.tip_owner is not None: return True
         if self.window and self.window.get_visible():
             if self.page in ("Today", "History"):
                 adjustment = self.scroll.get_vadjustment()
@@ -199,8 +295,28 @@ class TempoApp(Adw.Application):
                         self.render()
         return True
 
+    def resize_lists(self, adjustment, _):
+        width = adjustment.get_page_size()
+        if width <= 0 or (width < 760) == self.compact_lists:
+            return
+        GLib.idle_add(self.apply_list_width, adjustment)
+
+    def apply_list_width(self, adjustment):
+        width = adjustment.get_page_size()
+        if width <= 0 or (width < 760) == self.compact_lists:
+            return False
+        self.compact_lists = width < 760
+        if self.page in ("Today", "History", "Applications"):
+            vertical = self.scroll.get_vadjustment()
+            position = vertical.get_value()
+            self.render()
+            GLib.idle_add(lambda: (vertical.set_value(position), False)[1])
+
     def render(self):
         if not hasattr(self, "scroll"): return
+        self.hide_tip()
+        self.bar_targets = []
+        self.hour_chart = None
         body = box(True, 20)
         body.add_css_class("content")
         self.scroll.set_child(body)
@@ -210,6 +326,11 @@ class TempoApp(Adw.Application):
         elif self.page == "Browsers": self.browsers(body)
         elif self.page == "Device sync": self.sync_page(body)
         else: self.settings_page(body)
+        view = (self.page, self.scope, self.settings.get("mergeDevices", True),
+                self.kind, getattr(self, "report_date", None))
+        if view != self.last_view:
+            self.animate_view(body)
+            self.last_view = view
 
     def devices(self):
         peers = self.server.peers
@@ -276,20 +397,65 @@ class TempoApp(Adw.Application):
         chart = Gtk.DrawingArea(hexpand=True)
         chart.set_content_width(220)
         chart.set_content_height(100)
+        self.hour_chart = chart
+        chart.reveal = 1
+        chart.hover_hour = None
+        maximum = max(60, max(hours))
+
+        def hover_hour(area, x):
+            width = area.get_width()
+            hour = hour_at(x, width)
+            area.hover_hour = hour
+            bar_width = (width + 3) / 24
+            center = (hour + 0.5) * bar_width - 1.5
+            height = area.get_height()
+            top = height - max(3, (height - 8) * hours[hour] / maximum)
+            self.show_tip(area, center, top,
+                          f"{hour:02}:00–{(hour + 1) % 24:02}:00  ·  {exact_time(hours[hour])}")
+            area.queue_draw()
+
+        self.bind_bar(chart, hover_hour)
         def draw(_area, cr, width, height):
             gap = 3
             w = max(1, (width - 23 * gap) / 24)
-            maximum = max(60, max(hours))
             for i, value in enumerate(hours):
-                h = max(3, (height - 8) * value / maximum)
-                cr.set_source_rgba(0.60, 0.49, 0.95, 0.9 if value else 0.20)
+                h = max(3, (height - 8) * value / maximum * _area.reveal)
+                if self.tip_owner is _area and _area.hover_hour == i:
+                    cr.set_source_rgba(0.47, 0.32, 0.87, 1)
+                else:
+                    cr.set_source_rgba(0.60, 0.49, 0.95, 0.9 if value else 0.20)
                 cr.rectangle(i * (w + gap), height - h, w, h)
                 cr.fill()
         chart.set_draw_func(draw)
         hero.append(chart)
         body.append(hero)
-        columns = box(False, 16)
-        columns.set_homogeneous(True)
+        if self.scope == "all" and len(devices) > 1 and not self.settings.get("mergeDevices", True):
+            for key, device in devices.items():
+                title = "This Ubuntu PC" if key == "local" else device["name"] + " · " + device["platform"]
+                section = Gtk.Expander()
+                section.set_label_widget(label(title, "heading"))
+                section.add_css_class("card")
+                section.set_expanded(key in self.expanded_reports)
+
+                def remember(widget, _, ident=key):
+                    if widget.get_expanded():
+                        self.expanded_reports.add(ident)
+                    else:
+                        self.expanded_reports.discard(ident)
+
+                section.connect("notify::expanded", remember)
+                items = [dict(b, _label="") for b in buckets if b["_device"] == key]
+                rankings = self.report_columns(items)
+                rankings.set_margin_top(12)
+                section.set_child(rankings)
+                body.append(section)
+        else:
+            body.append(self.report_columns(buckets))
+        body.append(label("Website time is included in browser app time. Background times can overlap.", "muted"))
+
+    def report_columns(self, buckets):
+        columns = box(self.compact_lists, 16)
+        columns.set_homogeneous(not self.compact_lists)
         for kind, title in (("app", "Applications"), ("site", "Websites")):
             rows = self.aggregate(buckets, kind, visible=True)
             panel = card()
@@ -300,11 +466,13 @@ class TempoApp(Adw.Application):
             for row in rows:
                 panel.append(self.row(row, with_mode=False))
                 progress = Gtk.ProgressBar()
-                progress.set_fraction(min(1, row["total"] / maximum))
+                progress.set_size_request(-1, 18)
+                fraction = min(1, row["total"] / maximum)
+                progress.set_fraction(fraction)
+                self.bar_targets.append((progress, fraction))
                 panel.append(progress)
             columns.append(panel)
-        body.append(columns)
-        body.append(label("Website time is included in browser app time. Background times can overlap.", "muted"))
+        return columns
 
     def change_scope(self, scope):
         if scope != self.scope:
@@ -350,17 +518,25 @@ class TempoApp(Adw.Application):
                     icon = label(row["name"][:1].upper(), "heading")
                     icon.set_size_request(32, 32)
                     icon.set_xalign(0.5)
+        icon.set_size_request(32, 32)
+        icon.set_valign(Gtk.Align.CENTER)
         line.append(icon)
-        info = expand(box(True, 2))
+        info = expand(box(True, 3))
+        info.set_valign(Gtk.Align.CENTER)
         title = label(row["name"])
         title.set_ellipsize(3)
         title.set_max_width_chars(32)
-        title.set_tooltip_text(row["name"])
         info.append(title)
-        info.append(label(("System · " if row["system"] else "") + duration(row["foreground"]) + " foreground · " +
-                          duration(row["background"]) + " background", "muted"))
+        timing = label(("System · " if row["system"] else "") +
+                       duration(row["foreground"]) + " foreground · " +
+                       duration(row["background"]) + " background", "muted")
+        timing.set_wrap(True)
+        timing.set_max_width_chars(44)
+        info.append(timing)
         line.append(info)
         if with_mode:
+            actions = box(False, 8)
+            actions.set_valign(Gtk.Align.CENTER)
             modes = ["Foreground only", "Background only", "Both", "Excluded"]
             mode = row["mode"]
             if mode == "Mixed": modes.append(mode)
@@ -372,17 +548,28 @@ class TempoApp(Adw.Application):
                 for ident in row["ids"]: self.tracker.state["modes"][row["kind"] + ":" + ident] = choice
                 self.tracker.save()
             picker.connect("notify::selected", changed)
-            line.append(picker)
+            picker.set_size_request(176, -1)
+            picker.set_hexpand(self.compact_lists)
+            actions.append(picker)
             if row["kind"] == "app":
                 def classify():
                     for ident in row["ids"]: self.tracker.state["systemOverrides"][ident] = not row["system"]
                     self.tracker.save()
                     self.render()
-                line.append(button("Mark user" if row["system"] else "Mark system", classify))
+                mark = button("Mark user" if row["system"] else "Mark system", classify)
+                mark.set_size_request(156, -1)
+                actions.append(mark)
+            if self.compact_lists:
+                stacked = box(True, 8)
+                stacked.append(line)
+                stacked.append(actions)
+                return stacked
+            line.append(actions)
         else: line.append(label(duration(row["total"]), "muted"))
         return line
 
     def applications(self, body):
+        body.set_spacing(14)
         body.append(label("Manage timing for applications and websites.", "muted"))
         self.device_controls(body)
         switches = box(False)
@@ -393,7 +580,17 @@ class TempoApp(Adw.Application):
         search.set_text(self.search)
         body.append(search)
         listbox = card()
-        body.append(listbox)
+        listbox.set_spacing(0)
+
+        def append_rows(parent, rows):
+            for index, row in enumerate(rows):
+                if index:
+                    parent.append(Gtk.Separator())
+                item = self.row(row, True)
+                item.set_margin_top(10)
+                item.set_margin_bottom(10)
+                parent.append(item)
+
         def fill():
             child = listbox.get_first_child()
             while child:
@@ -409,22 +606,27 @@ class TempoApp(Adw.Application):
                 for ident, device in self.devices().items():
                     rows = matching([dict(b, _label="") for b in buckets if b["_device"] == ident])
                     if not rows: continue
-                    section = Gtk.Expander(label="This Ubuntu PC" if ident == "local" else device["name"] + " · " + device["platform"])
+                    section = Gtk.Expander()
+                    title = "This Ubuntu PC" if ident == "local" else device["name"] + " · " + device["platform"]
+                    section.set_label_widget(label(title, "heading"))
+                    section.set_margin_top(8)
+                    section.set_margin_bottom(8)
+                    if listbox.get_first_child():
+                        listbox.append(Gtk.Separator())
                     section.set_expanded(bool(self.search) or ident in self.expanded_devices)
                     def expanded(w, _, key=ident):
                         if w.get_expanded(): self.expanded_devices.add(key)
                         else: self.expanded_devices.discard(key)
                     section.connect("notify::expanded", expanded)
-                    content = box(True, 10)
-                    for row in rows:
-                        content.append(self.row(row, True))
-                        content.append(Gtk.Separator())
+                    content = box(True, 0)
+                    content.set_margin_top(6)
+                    append_rows(content, rows)
                     section.set_child(content)
                     listbox.append(section)
             else:
-                for row in matching(buckets):
-                    listbox.append(self.row(row, True))
-                    listbox.append(Gtk.Separator())
+                append_rows(listbox, matching(buckets))
+            if not listbox.get_first_child():
+                listbox.append(label("No matching applications or websites", "muted"))
         def changed(w):
             self.search = w.get_text()
             fill()
@@ -434,9 +636,11 @@ class TempoApp(Adw.Application):
             toggle = Gtk.Switch(active=self.tracker.state["hideSystem"])
             toggle.connect("notify::active", lambda w, _: self.hide_system(w.get_active(), fill))
             line = box(False)
+            toggle.set_valign(Gtk.Align.CENTER)
             line.append(label("Hide system applications"))
             line.append(toggle)
             body.append(line)
+        body.append(listbox)
 
     def hide_system(self, active, fill):
         self.tracker.state["hideSystem"] = active
@@ -581,5 +785,6 @@ class TempoApp(Adw.Application):
         self.release()
         self.quit()
 
-app = TempoApp()
-sys.exit(app.run(sys.argv))
+if __name__ == "__main__":
+    app = TempoApp()
+    sys.exit(app.run(sys.argv))
