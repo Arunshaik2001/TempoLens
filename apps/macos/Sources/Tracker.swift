@@ -45,6 +45,7 @@ struct ActivityRow: Identifiable {
     var background: Double
     var mode: TrackingMode
     var keys: [String] = []
+    var deviceID: String = "local"
     var iconKey: String { keys.first ?? id }
     var summed: Double = 0
     var total: Double { summed }
@@ -268,7 +269,7 @@ final class Tracker: ObservableObject {
                        "chatgpt desktop":"chatgpt"]
         var result: [String: ActivityRow] = [:]
         var owners: [String: [String: String]] = [:]
-        for (device, platform, buckets) in sources {
+        for (device, _, buckets) in sources {
             for b in buckets where day == nil || b.day == day {
                 let key = b.kind + ":" + b.id
                 let system = state.systemOverrides[b.id] ?? b.system
@@ -289,9 +290,9 @@ final class Tracker: ObservableObject {
                     }
                 }
                 if result[group] == nil {
-                    let title = all && !mergeDevices ? b.name + " · " + platform : b.name
+                    let title = b.name
                     result[group] = ActivityRow(id: group, name: title, kind: b.kind,
-                        system: system, foreground: 0, background: 0, mode: timing, keys: [key])
+                        system: system, foreground: 0, background: 0, mode: timing, keys: [key], deviceID: device)
                 }
                 if result[group]?.keys.contains(key) == false { result[group]?.keys.append(key) }
                 result[group]?.foreground += b.foreground
