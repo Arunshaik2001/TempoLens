@@ -71,6 +71,7 @@ final class Tracker: ObservableObject {
     }
     @Published var syncStatus = "Not paired"
     @Published var pairing: Pairing?
+    @Published var syncTransport = SyncTransport(rawValue: UserDefaults.standard.string(forKey: "syncTransport") ?? "") ?? .local
     var syncInFlight = false
     var syncGeneration = 0
     let root: URL
