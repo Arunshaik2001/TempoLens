@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "TempoLens",
+  "version": "0.1.1",
+  "description": "Private local website activity for TempoLens on macOS and Ubuntu.",
+  "permissions": [
+    "tabs",
+    "storage",
+    "alarms",
+    "nativeMessaging",
+    "favicon"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TempoLens"
+  },
+  "icons": {
+    "16": "icon.png",
+    "48": "icon.png",
+    "128": "icon.png"
+  },
+  "incognito": "not_allowed",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApGwA9KnTj4UwPwcexgRGT/RV3ggwotwajeRUy7QKNp+UpRDrh+AoCsC2cyZ+pO+StnMtYjFQ4Z6FEPJ4yzPmIQ8esz9qWBjLZZ2cS/SWM6rakN/jOB/YRZdCYjjQ//BbF0AdCRAzgcMx2POLPfIZkdqFT1oy5yLLv1/lb0AAY3d2qGn7Rf/ympBnjPG7xR9tAgoE6v4LcVatrdjS3TnNsai+xG4iJTLeBtHQov51CMZKCA5AzqgbcvHsZix26jOTdTs1lAsLjP38UjnWcG1RQU/SswsbcdQdsSgO+eAXwdTwOeaUrmjT1pYmrDuZWyIZmcQQmNvv/RXvzhN9+6FQXQIDAQAB"
+}

@@ -1,0 +1,151 @@
+"""Local, pinned TLS sync endpoint. Only explicitly paired clients can read or write."""
+import base64
+import hashlib
+import hmac
+import http.server
+import ipaddress
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import ssl
+import subprocess
+import threading
+import uuid
+
+PORT = 47832
+MAX_BODY = 32 * 1024 * 1024
+
+def private_write(path, value):
+    path = Path(path)
+    temp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w") as out:
+            json.dump(value, out, separators=(",", ":"))
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+def local_address():
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 80))
+            return sock.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+class SyncServer:
+    def __init__(self, root, snapshot):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.snapshot = snapshot
+        self.server = None
+        self.thread = None
+        self.lock = threading.Lock()
+        self.peer_file = self.root / "peers.json"
+        self.peers = json.loads(self.peer_file.read_text()) if self.peer_file.exists() else {}
+
+    def start(self):
+        if self.server:
+            return
+        cert, key = self.root / "sync-cert.pem", self.root / "sync-key.pem"
+        if not cert.exists() or not key.exists():
+            old = os.umask(0o077)
+            try:
+                subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                                "-days", "3650", "-subj", "/CN=TempoLens",
+                                "-keyout", str(key), "-out", str(cert)],
+                               check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            finally:
+                os.umask(old)
+        token_file = self.root / "sync-token.json"
+        if token_file.exists():
+            self.token = json.loads(token_file.read_text())["token"]
+        else:
+            self.token = secrets.token_urlsafe(32)
+            private_write(token_file, {"token": self.token})
+        parent = self
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+            def do_POST(self):
+                try:
+                    address = ipaddress.ip_address(self.client_address[0])
+                    if not (address.is_private or address.is_loopback):
+                        self.send_error(403); return
+                    if self.path != "/sync" or not hmac.compare_digest(
+                        self.headers.get("Authorization", ""), "Bearer " + parent.token):
+                        self.send_error(403); return
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= MAX_BODY:
+                        self.send_error(413); return
+                    self.connection.settimeout(20)
+                    device = json.loads(self.rfile.read(size))["device"]
+                    device["id"] = str(uuid.UUID(device["id"])).lower()
+                    if not isinstance(device.get("buckets"), dict) or not isinstance(device.get("name"), str):
+                        raise ValueError("Invalid device")
+                    icons = device.pop("icons", {})
+                    if isinstance(icons, dict):
+                        icon_dir = parent.root / "Icons"
+                        icon_dir.mkdir(exist_ok=True, mode=0o700)
+                        for domain, encoded in list(icons.items())[:300]:
+                            try:
+                                if not isinstance(domain, str) or len(domain) > 253 or len(encoded) > 22000: continue
+                                image = base64.b64decode(encoded, validate=True)
+                                if not image.startswith(bytes.fromhex("89504e470d0a1a0a")) or len(image) > 16384: continue
+                                path = icon_dir / (hashlib.sha256(domain.lower().encode()).hexdigest() + ".png")
+                                if not path.exists() or (domain.startswith("app:") and path.read_bytes() != image):
+                                    tmp = path.with_suffix("." + uuid.uuid4().hex + ".tmp")
+                                    tmp.write_bytes(image)
+                                    tmp.replace(path)
+                            except (ValueError, TypeError, OSError):
+                                continue
+                    device["name"] = device["name"][:100]
+                    device["platform"] = str(device.get("platform", "Mac"))[:30]
+                    with parent.lock:
+                        parent.peers[device["id"]] = device
+                        private_write(parent.peer_file, parent.peers)
+                        peers = [p for k, p in parent.peers.items() if k != device["id"]]
+                    body = json.dumps({"devices": [parent.snapshot(), *peers]}, separators=(",", ":")).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (ValueError, KeyError, TypeError, OSError):
+                    try: self.send_error(400)
+                    except OSError: pass
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(cert, key)
+        server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+        server.daemon_threads = True
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        self.server = server
+        self.thread = threading.Thread(target=server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def pairing_code(self, host):
+        cert = (self.root / "sync-cert.pem").read_text()
+        fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest()
+        value = json.dumps({"host": host, "port": PORT, "fingerprint": fingerprint,
+                            "token": self.token}, separators=(",", ":")).encode()
+        return "tl1." + base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+    def rotate_token(self):
+        with self.lock:
+            self.token = secrets.token_urlsafe(32)
+            private_write(self.root / "sync-token.json", {"token": self.token})
+
+    def forget(self, ident):
+        with self.lock:
+            self.peers.pop(ident, None)
+            private_write(self.peer_file, self.peers)
+
+    def stop(self):
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None

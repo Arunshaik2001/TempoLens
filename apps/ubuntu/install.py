@@ -1,0 +1,63 @@
+#!/usr/bin/python3
+"""Install the per-user TempoLens files. Existing activity data is preserved."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+source = Path(__file__).resolve().parent
+data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+target = data / "tempolens" / "app"
+extension_source = source.parents[1] / "shared/browser-extension"
+if not (extension_source / "manifest.json").is_file():
+    raise SystemExit("Missing browser-extension folder. Extract the complete package first.")
+try:
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Gtk, Adw
+    import cairo
+except (ImportError, ValueError):
+    raise SystemExit("Install dependencies first:\nsudo apt install python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-4.0 gir1.2-adw-1 openssl")
+
+target.mkdir(parents=True, exist_ok=True)
+shutil.copytree(extension_source, target / "browser-extension", dirs_exist_ok=True)
+for item in source.iterdir():
+    if item.name in ("install.py", "__pycache__"): continue
+    dest = target / item.name
+    if item.is_dir(): shutil.copytree(item, dest, dirs_exist_ok=True)
+    else: shutil.copy2(item, dest)
+host = target / "native-host.py"
+host.chmod(0o755)
+manifest = {"name": "com.tempolens.host", "description": "TempoLens local activity bridge",
+            "path": str(host), "type": "stdio",
+            "allowed_origins": ["chrome-extension://ilmlaehcdoebbjnoebdehhcbfckbhjpb/"]}
+for browser in ("BraveSoftware/Brave-Browser", "google-chrome"):
+    folder = config / browser / "NativeMessagingHosts"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "com.tempolens.host.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+extension = target / "gnome-extension"
+metadata = json.loads((extension / "metadata.json").read_text())
+uuid = metadata["uuid"]
+shell_target = data / "gnome-shell/extensions" / uuid
+shutil.copytree(extension, shell_target, dirs_exist_ok=True)
+
+def quote(value):
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"').replace(chr(96), "\\" + chr(96)).replace("$", "\\$") + '"'
+desktop = data / "applications/tempolens.desktop"
+desktop.parent.mkdir(parents=True, exist_ok=True)
+desktop.write_text("[Desktop Entry]\nType=Application\nName=TempoLens\n"
+    "Comment=Activity monitor\nExec=/usr/bin/python3 " + quote(target / "app.py") +
+    "\nIcon=" + str(target / "browser-extension/icon.png") + "\nTerminal=false\nCategories=Utility;Monitor;\n")
+try:
+    result = subprocess.run(["gnome-extensions", "enable", uuid], capture_output=True, text=True, timeout=10)
+    enabled = result.returncode == 0
+except (OSError, subprocess.TimeoutExpired):
+    enabled = False
+print("Installed TempoLens:", target)
+print("GNOME bridge:", "enabled" if enabled else "log out and back in, then run: gnome-extensions enable " + uuid)
+print("Launch TempoLens from the application menu or run:")
+print("/usr/bin/python3", quote(target / "app.py"))
