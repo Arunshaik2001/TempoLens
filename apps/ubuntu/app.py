@@ -238,7 +238,12 @@ class TempoApp(Adw.Application):
                     self.settings["syncError"] = str(e)
 
     def schedule_checks(self):
-        interval = 2 if not self.tracker.events else (15 if self.tracker.on_battery() else 5)
+        if self.tracker.locked or not self.tracker.bridge:
+            interval = 15
+        elif not self.tracker.events:
+            interval = 2
+        else:
+            interval = 15 if self.tracker.on_battery() else 5
         if self.check_source and interval == self.check_interval: return
         if self.check_source: GLib.source_remove(self.check_source)
         self.check_interval = interval
