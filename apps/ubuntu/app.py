@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 import datetime as dt
 import hashlib
+import math
 from grouping import aggregate_rows
 import json
 from pathlib import Path
@@ -55,6 +56,82 @@ def card():
     w.add_css_class("card")
     return w
 
+MOTION_US = 460_000
+
+def ease_motion(t):
+    return 1 - (1 - max(0, min(1, t))) ** 3
+
+def animations_enabled():
+    return Gtk.Settings.get_default().get_property("gtk-enable-animations")
+
+class SmoothSwitch(Gtk.ToggleButton):
+    """Keyboard-operable switch with an interruptible, frame-clock animation."""
+    def __init__(self, active=False, **kwargs):
+        super().__init__(**kwargs)
+        self.add_css_class("smooth-switch")
+        self.position = float(active)
+        self.start_position = self.position
+        self.started = 0
+        self.animation_id = 0
+        self.canvas = Gtk.DrawingArea()
+        self.canvas.set_content_width(42)
+        self.canvas.set_content_height(24)
+        self.canvas.set_draw_func(self.draw_switch)
+        self.set_child(self.canvas)
+        self.set_active(active)
+        self.connect("toggled", self.changed)
+
+    def changed(self, *_):
+        if self.animation_id:
+            self.remove_tick_callback(self.animation_id)
+            self.animation_id = 0
+        self.start_position = self.position
+        self.started = GLib.get_monotonic_time()
+        if not animations_enabled() or not self.get_mapped():
+            self.position = float(self.get_active())
+            self.canvas.queue_draw()
+            return
+        self.animation_id = self.add_tick_callback(self.advance)
+
+    def advance(self, _widget, clock):
+        t = min(1, max(0, clock.get_frame_time() - self.started) / MOTION_US)
+        self.position = self.start_position + (float(self.get_active()) - self.start_position) * ease_motion(t)
+        self.canvas.queue_draw()
+        if t >= 1:
+            self.animation_id = 0
+            return False
+        return True
+
+    def draw_switch(self, _area, cr, width, height):
+        radius = min(12, height / 2)
+        cr.new_sub_path()
+        cr.arc(width - radius, radius, radius - 1, -math.pi / 2, math.pi / 2)
+        cr.arc(radius, radius, radius - 1, math.pi / 2, 3 * math.pi / 2)
+        cr.close_path()
+        t = self.position
+        cr.set_source_rgb(0.48 + 0.12*t, 0.49 - 0.05*t, 0.58 + 0.38*t)
+        cr.fill()
+        cr.arc(radius + t * (width - 2*radius), radius, radius - 3, 0, 2*math.pi)
+        cr.set_source_rgb(1, 1, 1)
+        cr.fill()
+
+def smooth_segments(options, current, changed):
+    group = box(False, 3)
+    group.add_css_class("segments")
+    first = None
+    for value in options:
+        item = Gtk.ToggleButton(label=value)
+        item.add_css_class("segment")
+        item.set_hexpand(True)
+        if first: item.set_group(first)
+        else: first = item
+        item.set_active(value == current)
+        def select(widget, choice=value):
+            if widget.get_active(): changed(choice)
+        item.connect("toggled", select)
+        group.append(item)
+    return group
+
 CSS = """
 window, .root { background: #f5f5fa; color: #252638; }
 .root.dark { background: #11131b; color: #edf0fa; }
@@ -64,7 +141,11 @@ window, .root { background: #f5f5fa; color: #252638; }
 .card { background: #ffffff; border: 1px solid #dedeea; border-radius: 18px; padding: 18px; }
 .dark .card { background: #1b1e2a; border-color: #303446; }
 .hero { background: #e9e3ff; border: 1px solid #d4c7ff; border-radius: 20px; padding: 22px; }
-.dark .hero { background: #28213d; border-color: #45395f; }
+.dark .hero { background: #28213d; border-color: #45395f;
+    background-image: linear-gradient(to bottom right, #28213d, #1b1e2a); }
+.activity-row { background: #ffffff; border: 1px solid #dedeea; border-radius: 14px; padding: 12px; }
+.dark .activity-row { background: #1b1e2a; border-color: #303446; }
+.activity-row:hover { border-color: #a995ff; }
 .title { font-size: 32px; font-weight: 750; }
 .brand { font-size: 19px; font-weight: 750; }
 .metric { font-size: 42px; font-weight: 700; }
@@ -76,8 +157,16 @@ window, .root { background: #f5f5fa; color: #252638; }
 .time-tip { background: #27233e; color: #ffffff; padding: 7px 12px;
     border-radius: 10px; font-size: 12px; font-weight: 600; }
 .dark .time-tip { background: #eeeaff; color: #252039; }
-.nav { transition: background-color 150ms ease-out, color 150ms ease-out; }
-progressbar progress { transition: background-color 150ms ease-out; }
+.nav { transition: background-color 460ms ease-out, color 460ms ease-out; }
+button.smooth-switch { padding: 0; margin: 0; min-width: 42px; min-height: 24px;
+    border: none; background: transparent; box-shadow: none; }
+button.smooth-switch:focus-visible { outline: 2px solid #a995ff; }
+.segments { background: alpha(#8f85b2, 0.12); border-radius: 12px; padding: 4px; }
+button.segment { border: none; box-shadow: none; background: transparent; border-radius: 8px;
+    padding: 7px 12px; transition: background-color 460ms ease-out, color 460ms ease-out; }
+button.segment:checked { background: alpha(#a995ff, 0.28); color: #6945b7; }
+.dark button.segment:checked { color: #eee8ff; }
+progressbar progress { transition: background-color 460ms ease-out; }
 progressbar:hover progress { background: #7955dc; }
 .nav { padding: 10px 12px; border-radius: 10px; }
 .nav { border: none; background: transparent; box-shadow: none; }
@@ -233,20 +322,21 @@ class TempoApp(Adw.Application):
         widget.add_controller(motion)
 
     def animate_view(self, body):
-        if not Gtk.Settings.get_default().get_property("gtk-enable-animations"): return
+        if not animations_enabled(): return
         targets = self.bar_targets
         chart = self.hour_chart
         start = GLib.get_monotonic_time()
-        body.set_opacity(0.55)
+        body.set_opacity(0.72)
+        body.set_margin_top(8)
         for bar, _ in targets: bar.set_fraction(0)
         if chart is not None: chart.reveal = 0
 
         def tick(widget, clock):
             elapsed = max(0, clock.get_frame_time() - start)
-            fade = min(1, elapsed / 175000)
-            widget.set_opacity(1 - 0.45 * (1 - fade) ** 3)
-            t = min(1, elapsed / 360000)
-            amount = 1 - (1 - t) ** 3
+            t = min(1, elapsed / MOTION_US)
+            amount = ease_motion(t)
+            widget.set_opacity(0.72 + 0.28 * amount)
+            widget.set_margin_top(round(8 * (1 - amount)))
             if chart is not None:
                 chart.reveal = amount
                 chart.queue_draw()
@@ -254,6 +344,16 @@ class TempoApp(Adw.Application):
             return t < 1
 
         body.add_tick_callback(tick)
+
+    def fade_content(self, widget):
+        if not animations_enabled(): return
+        start = GLib.get_monotonic_time()
+        widget.set_opacity(0.7)
+        def tick(w, clock):
+            t = min(1, max(0, clock.get_frame_time() - start) / MOTION_US)
+            w.set_opacity(0.7 + 0.3 * ease_motion(t))
+            return t < 1
+        widget.add_tick_callback(tick)
 
     def hide_window(self, *_):
         self.tracker.save()
@@ -361,7 +461,8 @@ class TempoApp(Adw.Application):
         combo.connect("notify::selected", lambda w, _: self.change_scope(names[w.get_selected()]))
         line.append(combo)
         if self.scope == "all":
-            toggle = Gtk.Switch(active=self.settings.get("mergeDevices", True), valign=Gtk.Align.CENTER)
+            toggle = SmoothSwitch(active=self.settings.get("mergeDevices", True), valign=Gtk.Align.CENTER)
+            toggle.set_tooltip_text("Merge matching apps and websites")
             def change(w, _):
                 self.settings["mergeDevices"] = w.get_active()
                 self.save_ui()
@@ -572,23 +673,27 @@ class TempoApp(Adw.Application):
         body.set_spacing(14)
         body.append(label("Manage timing for applications and websites.", "muted"))
         self.device_controls(body)
-        switches = box(False)
+        switches = box(False, 3)
+        switches.add_css_class("segments")
+        first = None
         for kind, title in (("app", "Applications"), ("site", "Websites")):
-            switches.append(button(title, lambda k=kind: self.change_kind(k), "accent" if self.kind == kind else None))
+            item = Gtk.ToggleButton(label=title)
+            item.add_css_class("segment")
+            if first: item.set_group(first)
+            else: first = item
+            item.set_active(self.kind == kind)
+            item.connect("toggled", lambda w, k=kind: self.change_kind(k) if w.get_active() and self.kind != k else None)
+            switches.append(item)
         body.append(switches)
         search = Gtk.SearchEntry(placeholder_text="Search " + ("applications" if self.kind == "app" else "websites"))
         search.set_text(self.search)
         body.append(search)
-        listbox = card()
-        listbox.set_spacing(0)
+        listbox = box(True, 8)
 
         def append_rows(parent, rows):
-            for index, row in enumerate(rows):
-                if index:
-                    parent.append(Gtk.Separator())
+            for row in rows:
                 item = self.row(row, True)
-                item.set_margin_top(10)
-                item.set_margin_bottom(10)
+                item.add_css_class("activity-row")
                 parent.append(item)
 
         def fill():
@@ -633,8 +738,12 @@ class TempoApp(Adw.Application):
         search.connect("search-changed", changed)
         fill()
         if self.kind == "app":
-            toggle = Gtk.Switch(active=self.tracker.state["hideSystem"])
-            toggle.connect("notify::active", lambda w, _: self.hide_system(w.get_active(), fill))
+            toggle = SmoothSwitch(active=self.tracker.state["hideSystem"])
+            toggle.set_tooltip_text("Hide system applications")
+            def filter_system(w, _):
+                self.hide_system(w.get_active(), fill)
+                self.fade_content(listbox)
+            toggle.connect("notify::active", filter_system)
             line = box(False)
             toggle.set_valign(Gtk.Align.CENTER)
             line.append(label("Hide system applications"))
@@ -676,7 +785,8 @@ class TempoApp(Adw.Application):
         panel = card()
         line = box(False)
         line.append(expand(label("Local sync server", "heading")))
-        toggle = Gtk.Switch(active=bool(self.server.server))
+        toggle = SmoothSwitch(active=bool(self.server.server))
+        toggle.set_tooltip_text("Local sync server")
         toggle.connect("notify::active", self.toggle_server)
         line.append(toggle)
         panel.append(line)
@@ -737,18 +847,16 @@ class TempoApp(Adw.Application):
         panel = card()
         panel.append(label("Appearance", "heading"))
         themes = ["System", "Light", "Dark"]
-        choice = Gtk.DropDown.new_from_strings(themes)
-        choice.set_selected(themes.index(self.theme) if self.theme in themes else 0)
-        def changed(w, _):
-            self.theme = themes[w.get_selected()]
+        def changed(theme):
+            self.theme = theme
             self.settings["theme"] = self.theme
             self.apply_theme()
             self.save_ui()
-        choice.connect("notify::selected", changed)
-        panel.append(choice)
+        panel.append(smooth_segments(themes, self.theme, changed))
         line = box(False)
         line.append(expand(label("Pause tracking")))
-        pause = Gtk.Switch(active=self.tracker.state["paused"])
+        pause = SmoothSwitch(active=self.tracker.state["paused"])
+        pause.set_tooltip_text("Pause tracking")
         def paused(w, _):
             self.tracker.state["paused"] = w.get_active()
             self.tracker.save()
