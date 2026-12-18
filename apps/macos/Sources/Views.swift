@@ -388,25 +388,46 @@ struct Shell: View {
         } message: { Text(folderError ?? "") }
     }
     @State private var pairingCode = ""
+    @State private var replacingPairing = false
     var syncSettings: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Device sync").font(.system(size: 16, weight: .semibold))
                 Spacer()
                 Text(tracker.syncStatus).font(.system(size: 11)).foregroundStyle(Ink.muted)
             }
-            Text("Enable sync on Ubuntu, then paste its pairing code here. Both devices must be reachable on the same network.")
+            SmoothSegments(titles: SyncTransport.allCases.map { ($0.title, $0) }, selection: smooth(Binding(
+                get: { tracker.syncTransport },
+                set: { transport in
+                    pairingCode = ""
+                    replacingPairing = false
+                    tracker.selectTransport(transport)
+                }
+            ))).frame(maxWidth: 340)
+            Text(tracker.syncTransport == .local
+                 ? "Connect both devices to the same reachable local network."
+                 : "Install Tailscale on both devices and sign into the same tailnet. They can be on different networks.")
                 .font(.system(size: 13)).foregroundStyle(Ink.muted)
-            if tracker.pairing == nil {
+            if tracker.pairing == nil || replacingPairing {
+                Text("On Ubuntu, select the same mode in Device sync, enable the server, and copy the pairing code.")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 SecureField("Ubuntu pairing code", text: $pairingCode).textFieldStyle(.roundedBorder)
-                Button("Pair device") {
-                    tracker.pair(pairingCode)
-                    if tracker.pairing != nil { pairingCode = "" }
-                }.disabled(pairingCode.isEmpty)
+                HStack {
+                    Button("Pair device") {
+                        if tracker.pair(pairingCode) {
+                            pairingCode = ""
+                            replacingPairing = false
+                        }
+                    }.disabled(pairingCode.isEmpty)
+                    if replacingPairing {
+                        Button("Cancel") { pairingCode = ""; replacingPairing = false }
+                    }
+                }
             } else {
                 HStack {
                     Button("Sync now") { tracker.syncNow() }.disabled(tracker.syncInFlight)
-                    Button("Unpair", role: .destructive) { tracker.unpair() }
+                    Button("Replace pairing") { replacingPairing = true }
+                    Button("Unpair this mode", role: .destructive) { tracker.unpair() }
                 }
             }
         }.padding(20).panel()

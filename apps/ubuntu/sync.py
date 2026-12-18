@@ -16,6 +16,21 @@ import uuid
 
 PORT = 47832
 MAX_BODY = 32 * 1024 * 1024
+TAILSCALE_RANGE = ipaddress.ip_network("100.64.0.0/10")
+
+def tailscale_address():
+    """Return the local Tailscale IPv4 address when the client is connected."""
+    try:
+        result = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True,
+                                timeout=3, check=True)
+        for line in result.stdout.splitlines():
+            address = ipaddress.ip_address(line.strip())
+            if address.version == 4 and address in TAILSCALE_RANGE:
+                return str(address)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
 
 def private_write(path, value):
     path = Path(path)
@@ -43,13 +58,26 @@ class SyncServer:
         self.snapshot = snapshot
         self.server = None
         self.thread = None
+        self.transport = "local"
+        self.bind_host = None
         self.lock = threading.Lock()
         self.peer_file = self.root / "peers.json"
         self.peers = json.loads(self.peer_file.read_text()) if self.peer_file.exists() else {}
 
-    def start(self):
+    def start(self, transport="local", tail_ip=None):
         if self.server:
             return
+        if transport not in ("local", "tailscale"):
+            raise ValueError("Unknown sync transport")
+        bind_host = "0.0.0.0" if transport == "local" else (tail_ip or tailscale_address())
+        if transport == "tailscale" and bind_host:
+            address = ipaddress.ip_address(bind_host)
+            if address.version != 4 or address not in TAILSCALE_RANGE:
+                raise ValueError("Invalid Tailscale IPv4 address")
+        if not bind_host:
+            raise RuntimeError("Tailscale is unavailable. Install it, sign in, and connect Ubuntu first.")
+        self.transport = transport
+        self.bind_host = bind_host
         cert, key = self.root / "sync-cert.pem", self.root / "sync-key.pem"
         if not cert.exists() or not key.exists():
             old = os.umask(0o077)
@@ -73,7 +101,11 @@ class SyncServer:
             def do_POST(self):
                 try:
                     address = ipaddress.ip_address(self.client_address[0])
-                    if not (address.is_private or address.is_loopback):
+                    if parent.transport == "tailscale":
+                        allowed = address.version == 4 and address in TAILSCALE_RANGE
+                    else:
+                        allowed = address.is_private or address.is_loopback
+                    if not allowed:
                         self.send_error(403); return
                     if self.path != "/sync" or not hmac.compare_digest(
                         self.headers.get("Authorization", ""), "Bearer " + parent.token):
@@ -120,18 +152,18 @@ class SyncServer:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(cert, key)
-        server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+        server = http.server.ThreadingHTTPServer((bind_host, PORT), Handler)
         server.daemon_threads = True
         server.socket = context.wrap_socket(server.socket, server_side=True)
         self.server = server
-        self.thread = threading.Thread(target=server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.1), daemon=True)
         self.thread.start()
 
     def pairing_code(self, host):
         cert = (self.root / "sync-cert.pem").read_text()
         fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest()
         value = json.dumps({"host": host, "port": PORT, "fingerprint": fingerprint,
-                            "token": self.token}, separators=(",", ":")).encode()
+                            "token": self.token, "transport": self.transport}, separators=(",", ":")).encode()
         return "tl1." + base64.urlsafe_b64encode(value).decode().rstrip("=")
 
     def rotate_token(self):
@@ -149,3 +181,4 @@ class SyncServer:
             self.server.shutdown()
             self.server.server_close()
             self.server = None
+            self.bind_host = None

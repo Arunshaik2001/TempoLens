@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -14,7 +15,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from tracker import Tracker, ROOT, SYSTEM
-from sync import SyncServer, local_address, private_write
+from sync import SyncServer, local_address, tailscale_address, private_write
 
 HERE = Path(__file__).resolve().parent
 
@@ -198,6 +199,7 @@ class TempoApp(Adw.Application):
         self.settings = {}
         self.last_draw = 0
         self.peer_signature = ""
+        self.retry_running = False
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -220,11 +222,39 @@ class TempoApp(Adw.Application):
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         GLib.timeout_add_seconds(2, self.tracker.tick)
         GLib.timeout_add_seconds(10, self.refresh)
+        GLib.timeout_add_seconds(30, self.retry_sync)
         if self.settings.get("syncEnabled"):
-            try: self.server.start()
-            except (OSError, subprocess.SubprocessError) as e:
+            try: self.server.start(self.settings.get("syncTransport", "local"))
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
                 self.settings["syncError"] = str(e)
-                self.settings["syncEnabled"] = False
+                self.settings["syncEnabled"] = self.settings.get("syncTransport") == "tailscale"
+
+    def retry_sync(self):
+        if (self.retry_running or self.server.server or not self.settings.get("syncEnabled")
+                or self.settings.get("syncTransport") != "tailscale"):
+            return True
+        self.retry_running = True
+        def discover():
+            address = tailscale_address()
+            GLib.idle_add(self.finish_sync_retry, address)
+        threading.Thread(target=discover, daemon=True).start()
+        return True
+
+    def finish_sync_retry(self, address):
+        self.retry_running = False
+        if (not address or self.server.server or not self.settings.get("syncEnabled")
+                or self.settings.get("syncTransport") != "tailscale"):
+            return False
+        try:
+            self.server.start("tailscale", tail_ip=address)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+            self.settings["syncError"] = str(e)
+        else:
+            self.settings.pop("syncError", None)
+        self.save_ui()
+        if self.page == "Device sync" and self.window and self.window.get_visible():
+            self.render()
+        return False
 
     def do_activate(self):
         if not self.window:
@@ -781,29 +811,46 @@ class TempoApp(Adw.Application):
         private_write(ROOT / "ui.json", self.settings)
 
     def sync_page(self, body):
-        body.append(label("Pair your Mac over your local network.", "muted"))
+        body.append(label("Choose how your Mac connects to this Ubuntu device.", "muted"))
+        transport = self.settings.get("syncTransport", "local")
+        body.append(smooth_segments(["Local Network", "Tailscale"],
+            "Tailscale" if transport == "tailscale" else "Local Network",
+            lambda choice: self.change_transport("tailscale" if choice == "Tailscale" else "local")))
         panel = card()
+        panel.append(label("Tailscale sync" if transport == "tailscale" else "Local network sync", "heading"))
+        if transport == "tailscale":
+            panel.append(label("Connect both devices to the same Tailscale network. Internet access is required on both.", "muted"))
+            address = tailscale_address()
+            panel.append(label("Tailscale IPv4: " + (address or "Not connected"), "muted"))
+            panel.append(button("Refresh Tailscale status", self.render))
+            if not address:
+                panel.append(label("Install Tailscale and sign in on Ubuntu, then refresh.", "muted"))
+        else:
+            panel.append(label("Both devices must be reachable on the same local network.", "muted"))
+            self.sync_host = Gtk.Entry(text=self.settings.get("host", local_address()))
+            self.sync_host.set_placeholder_text("Ubuntu LAN address")
+            panel.append(label("Ubuntu network address", "muted"))
+            panel.append(self.sync_host)
+            panel.append(button("Save address", self.save_address))
         line = box(False)
-        line.append(expand(label("Local sync server", "heading")))
-        toggle = SmoothSwitch(active=bool(self.server.server))
-        toggle.set_tooltip_text("Local sync server")
+        line.append(expand(label("Enable sync server")))
+        toggle = SmoothSwitch(active=bool(self.settings.get("syncEnabled")))
+        toggle.set_tooltip_text("Enable sync server")
         toggle.connect("notify::active", self.toggle_server)
         line.append(toggle)
         panel.append(line)
-        self.sync_host = Gtk.Entry(text=self.settings.get("host", local_address()))
-        self.sync_host.set_placeholder_text("Ubuntu LAN address")
-        panel.append(label("Ubuntu network address", "muted"))
-        panel.append(self.sync_host)
-        panel.append(button("Save address", self.save_address))
         if self.server.server:
-            code = self.server.pairing_code(self.settings.get("host", local_address()))
+            host = self.server.bind_host if transport == "tailscale" else self.settings.get("host", local_address())
+            code = self.server.pairing_code(host)
             def copy():
                 Gdk.Display.get_default().get_clipboard().set(code)
             panel.append(button("Copy pairing code", copy, "accent"))
-            panel.append(label("Paste the code into TempoLens → Settings on your Mac.", "muted"))
+            panel.append(label("On Mac, select the same sync mode and paste this code.", "muted"))
             panel.append(button("Reset pairing code", self.reset_pairing))
-            panel.append(label("Resetting requires paired Macs to pair again.", "muted"))
-        else: panel.append(label("Turn on the server to generate a pairing code.", "muted"))
+            panel.append(label("Resetting requires paired Macs to pair again in either mode.", "muted"))
+        else:
+            panel.append(label("Waiting for Tailscale to reconnect." if self.settings.get("syncEnabled") and transport == "tailscale"
+                               else "Enable the server to generate a pairing code.", "muted"))
         if self.settings.get("syncError"): panel.append(label(self.settings["syncError"], "muted"))
         body.append(panel)
         body.append(label("Devices received", "heading"))
@@ -814,6 +861,20 @@ class TempoApp(Adw.Application):
             row.append(button("Forget", lambda i=ident: self.forget_peer(i)))
             body.append(row)
 
+    def change_transport(self, transport):
+        if transport == self.settings.get("syncTransport", "local"): return
+        was_running = bool(self.server.server) or bool(self.settings.get("syncEnabled"))
+        if self.server.server: self.server.stop()
+        self.settings["syncTransport"] = transport
+        if was_running:
+            try: self.server.start(transport)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                self.settings["syncError"] = str(e)
+            else: self.settings.pop("syncError", None)
+        self.settings["syncEnabled"] = bool(self.server.server) or (was_running and transport == "tailscale")
+        self.save_ui()
+        GLib.idle_add(self.render)
+
     def reset_pairing(self):
         self.server.rotate_token()
         self.render()
@@ -823,16 +884,17 @@ class TempoApp(Adw.Application):
         self.render()
 
     def toggle_server(self, switch, _):
+        enabled = switch.get_active()
+        transport = self.settings.get("syncTransport", "local")
+        self.settings["syncEnabled"] = enabled
         try:
-            if switch.get_active(): self.server.start()
+            if enabled: self.server.start(transport)
             else: self.server.stop()
-            self.settings["syncEnabled"] = bool(self.server.server)
             self.settings.pop("syncError", None)
-        except (OSError, subprocess.SubprocessError) as e:
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
             self.settings["syncError"] = str(e)
-            self.settings["syncEnabled"] = False
-            GLib.idle_add(self.render)
-            return
+            # Keep Tailscale sync enabled so it can resume when the VPN reconnects.
+            self.settings["syncEnabled"] = enabled and transport == "tailscale"
         self.save_ui()
         GLib.idle_add(self.render)
 
