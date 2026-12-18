@@ -24,7 +24,7 @@ try:
     if obj.get("type") != "snapshot" or obj.get("browser") not in ("Brave", "Chrome") or not isinstance(obj.get("tabs"), list):
         raise ValueError("Invalid message")
     heartbeat = root.parent / "heartbeat"
-    if not heartbeat.exists() or time.time() - heartbeat.stat().st_mtime > 20:
+    if not heartbeat.exists() or time.time() - heartbeat.stat().st_mtime > 90:
         reply(False, "Open TempoLens on Ubuntu")
         sys.exit(0)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
