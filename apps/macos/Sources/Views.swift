@@ -389,6 +389,13 @@ struct Shell: View {
     }
     @State private var pairingCode = ""
     @State private var replacingPairing = false
+    private var syncTransportDescription: String {
+        switch tracker.syncTransport {
+        case .local: return "Connect both devices to the same reachable local network."
+        case .tailscale: return "Install Tailscale on both devices and sign into the same tailnet. They can be on different networks."
+        case .vpn: return "Connect both devices to your VPN. On Ubuntu, enter both VPN IPv4 addresses and enable sync."
+        }
+    }
     var syncSettings: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -403,10 +410,8 @@ struct Shell: View {
                     replacingPairing = false
                     tracker.selectTransport(transport)
                 }
-            ))).frame(maxWidth: 340)
-            Text(tracker.syncTransport == .local
-                 ? "Connect both devices to the same reachable local network."
-                 : "Install Tailscale on both devices and sign into the same tailnet. They can be on different networks.")
+            ))).frame(maxWidth: 460)
+            Text(syncTransportDescription)
                 .font(.system(size: 13)).foregroundStyle(Ink.muted)
             if tracker.pairing == nil || replacingPairing {
                 Text("On Ubuntu, select the same mode in Device sync, enable the server, and copy the pairing code.")
