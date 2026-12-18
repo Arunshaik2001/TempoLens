@@ -1,6 +1,8 @@
 """Local, pinned TLS sync endpoint. Only explicitly paired clients can read or write."""
 import base64
 import hashlib
+import gzip
+import zlib
 import hmac
 import http.server
 import ipaddress
@@ -9,13 +11,15 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import sqlite3
 import ssl
 import subprocess
 import threading
 import uuid
 
 PORT = 47832
-MAX_BODY = 32 * 1024 * 1024
+MAX_BODY = 128 * 1024 * 1024
+MAX_EXPANDED = 512 * 1024 * 1024
 TAILSCALE_RANGE = ipaddress.ip_network("100.64.0.0/10")
 VPN_RANGES = tuple(ipaddress.ip_network(net) for net in
                    ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"))
@@ -75,8 +79,12 @@ class SyncServer:
         self.bind_host = None
         self.allowed_peer = None
         self.lock = threading.Lock()
+        from sync_delta import Publisher, PeerStore
+        self.publisher = Publisher(self.root / "sync-index.sqlite")
         self.peer_file = self.root / "peers.json"
-        self.peers = json.loads(self.peer_file.read_text()) if self.peer_file.exists() else {}
+        legacy = json.loads(self.peer_file.read_text()) if self.peer_file.exists() else {}
+        self.peer_store = PeerStore(self.root / "sync-peers.sqlite", legacy)
+        self.peers = self.peer_store.load()
 
     def start(self, transport="local", tail_ip=None, vpn_host=None, vpn_peer=None):
         if self.server:
@@ -138,7 +146,37 @@ class SyncServer:
                     if not 0 < size <= MAX_BODY:
                         self.send_error(413); return
                     self.connection.settimeout(20)
-                    device = json.loads(self.rfile.read(size))["device"]
+                    encoding = self.headers.get("Content-Encoding", "identity").lower()
+                    if encoding == "identity" and size > 32 * 1024 * 1024:
+                        self.send_error(413); return
+                    raw = self.rfile.read(size)
+                    if encoding == "deflate":
+                        decoder = zlib.decompressobj()
+                        raw = decoder.decompress(raw, MAX_EXPANDED + 1)
+                        if len(raw) > MAX_EXPANDED or not decoder.eof or decoder.unused_data:
+                            self.send_error(413); return
+                    elif encoding != "identity":
+                        self.send_error(415); return
+                    message = json.loads(raw)
+                    if message.get("version") == 2:
+                        from sync_delta import apply_upload, published_peers, ResetUpload
+                        try:
+                            with parent.lock:
+                                ident = apply_upload(parent, message["device"])
+                                devices = [parent.snapshot(), *published_peers(parent, None)]
+                                parent.publisher.refresh(devices)
+                                response = parent.publisher.changes(message.get("cursor"), ident)
+                        except ResetUpload:
+                            self.send_error(409); return
+                        body = gzip.compress(json.dumps(response, separators=(",", ":")).encode(), compresslevel=5)
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Encoding", "gzip")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    device = message["device"]
                     device["id"] = str(uuid.UUID(device["id"])).lower()
                     if not isinstance(device.get("buckets"), dict) or not isinstance(device.get("name"), str):
                         raise ValueError("Invalid device")
@@ -162,15 +200,19 @@ class SyncServer:
                     device["platform"] = str(device.get("platform", "Mac"))[:30]
                     with parent.lock:
                         parent.peers[device["id"]] = device
-                        private_write(parent.peer_file, parent.peers)
-                        peers = [p for k, p in parent.peers.items() if k != device["id"]]
+                        parent.peer_store.save(device, reset=True, buckets=device["buckets"], deleted=[])
+                        from sync_delta import public_device
+                        peers = [public_device(p) for k, p in parent.peers.items() if k != device["id"]]
                     body = json.dumps({"devices": [parent.snapshot(), *peers]}, separators=(",", ":")).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
-                except (ValueError, KeyError, TypeError, OSError):
+                except sqlite3.Error:
+                    try: self.send_error(500)
+                    except OSError: pass
+                except (ValueError, KeyError, TypeError, OSError, AttributeError, zlib.error):
                     try: self.send_error(400)
                     except OSError: pass
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -198,7 +240,7 @@ class SyncServer:
     def forget(self, ident):
         with self.lock:
             self.peers.pop(ident, None)
-            private_write(self.peer_file, self.peers)
+            self.peer_store.forget(ident)
 
     def stop(self):
         if self.server:

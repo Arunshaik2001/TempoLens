@@ -152,6 +152,7 @@ extension Tracker {
         return true
     }
     func unpair() {
+        if let pairing = pairing { removeDelta(pairing) }
         PairingKeychain.delete(syncTransport)
         pairing = nil
         syncGeneration += 1
@@ -164,12 +165,22 @@ extension Tracker {
     }
     func syncNow() {
         guard let pairing = pairing, !syncInFlight else { return }
+        loadDelta(pairing)
+        if legacySync && Date() < legacyRetryAfter { syncLegacyNow(); return }
+        legacySync = false
+        syncInFlight = true
+        markSyncAttempt()
+        syncStatus = "Syncing…"
+        performDelta(pairing)
+    }
+    func syncLegacyNow() {
+        guard let pairing = pairing, !syncInFlight else { return }
         syncInFlight = true
         markSyncAttempt()
         syncStatus = "Syncing…"
         let generation = syncGeneration
         let device = SyncDevice(id: deviceID, name: Host.current().localizedName ?? "Mac",
-                                platform: "Mac", buckets: state.buckets, icons: IconStore.shared.export(state.buckets, inventory: installedApps),
+                                platform: "Mac", buckets: state.buckets, icons: IconStore.shared.export(state.buckets, inventory: installedApps, limit: 300),
                                 inventory: installedApps)
         SyncClient().send(device, pairing: pairing) { [weak self] result in
             DispatchQueue.main.async {

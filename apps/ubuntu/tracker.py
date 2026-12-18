@@ -55,6 +55,7 @@ class Tracker:
         self.pending = 0
         self.monitors = []
         self.icon_attempts = set()
+        self.sync_icon_cache = {}
         self.inventory = []
         self.icon_queue = []
         self.refresh_inventory()
@@ -155,16 +156,26 @@ class Tracker:
     def snapshot(self, include_icons=False):
         with self.lock:
             result = {"id": self.id, "name": socket.gethostname(), "platform": "Ubuntu",
-                      "buckets": json.loads(json.dumps(self.state["buckets"])), "inventory": list(self.inventory)}
+                      "buckets": {key: dict(bucket) for key, bucket in self.state["buckets"].items()},
+                      "inventory": list(self.inventory)}
         if include_icons:
             icons = {}
             domains = {b["id"] if b["kind"] == "site" else "app:" + b["id"]
                        for b in result["buckets"].values() if b["kind"] in ("site", "app")}
             domains.update("app:" + app["id"] for app in result["inventory"])
-            for domain in sorted(domains, key=lambda d: (d.startswith("app:"), d))[:300]:
+            for domain in sorted(domains, key=lambda d: (d.startswith("app:"), d)):
                 path = ROOT / "Icons" / (hashlib.sha256(domain.lower().encode()).hexdigest() + ".png")
-                if path.exists() and path.stat().st_size <= 16384:
-                    icons[domain] = base64.b64encode(path.read_bytes()).decode()
+                try:
+                    stat = path.stat()
+                    if stat.st_size > 16384: continue
+                    signature = (stat.st_mtime_ns, stat.st_size)
+                    cached = self.sync_icon_cache.get(path)
+                    if cached is None or cached[0] != signature:
+                        cached = (signature, base64.b64encode(path.read_bytes()).decode())
+                        self.sync_icon_cache[path] = cached
+                    icons[domain] = cached[1]
+                except OSError:
+                    continue
             result["icons"] = icons
         return result
 
