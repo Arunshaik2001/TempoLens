@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ServiceManagement
 
 enum SectionPage: String, CaseIterable, Identifiable {
     case today = "Today", history = "History", apps = "Applications", browsers = "Browsers", settings = "Settings"
@@ -438,6 +439,24 @@ struct Shell: View {
         }.padding(20).panel()
     }
     @State private var confirmClear = false
+    @State private var loginEnabled = false
+    @State private var loginApproval = false
+    @State private var loginError = ""
+    private func refreshLoginStatus() {
+        let status = SMAppService.mainApp.status
+        loginEnabled = status == .enabled || status == .requiresApproval
+        loginApproval = status == .requiresApproval
+    }
+    private func setLoginEnabled(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+            loginError = ""
+        } catch {
+            loginError = error.localizedDescription
+        }
+        refreshLoginStatus()
+    }
     var settings: some View {
         VStack(alignment: .leading, spacing: 18) {
             heading("Settings", "Control tracking and local data.")
@@ -448,10 +467,20 @@ struct Shell: View {
                     .frame(maxWidth: 320)
             }.padding(20).panel()
             VStack(alignment: .leading, spacing: 8) {
+                Toggle("Start TempoLens at login", isOn: Binding(get: { loginEnabled }, set: setLoginEnabled))
+                    .toggleStyle(SmoothSwitchStyle())
+                if loginApproval {
+                    Text("Approve TempoLens in System Settings → General → Login Items.")
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                }
+                if !loginError.isEmpty {
+                    Text(loginError).font(.system(size: 12)).foregroundStyle(.red)
+                }
                 Text("Menu bar tracking").font(.system(size: 16, weight: .semibold))
                 Text("Closing or quitting the dashboard keeps tracking active. Use Stop Tracker in the menu bar to end tracking.")
                     .font(.system(size: 13)).foregroundStyle(Ink.muted)
-            }.padding(20).panel()
+            }.padding(20).panel().onAppear { refreshLoginStatus() }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Power efficiency").font(.system(size: 16, weight: .semibold))

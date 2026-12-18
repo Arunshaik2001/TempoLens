@@ -8,7 +8,8 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const XML = '<node><interface name="local.tempolens.Activity">' +
-    '<method name="GetActivity"><arg type="s" direction="out"/></method></interface></node>';
+    '<method name="GetActivity"><arg type="s" direction="out"/></method>' +
+    '<signal name="ActivityChanged"/></interface></node>';
 const APP = 'local.tempolens.Desktop';
 const PATH = '/local/tempolens/Desktop';
 
@@ -16,6 +17,28 @@ export default class ActivityBridge extends Extension {
     enable() {
         this._service = Gio.DBusExportedObject.wrapJSObject(XML, this);
         this._service.export(Gio.DBus.session, '/local/tempolens/Activity');
+        this._connections = [];
+        this._windows = new Map();
+        this._pending = 0;
+        const changed = () => this._changed();
+        const tracker = Shell.WindowTracker.get_default();
+        const apps = Shell.AppSystem.get_default();
+        this._connections.push([tracker, tracker.connect('notify::focus-app', changed)]);
+        this._connections.push([global.display, global.display.connect('notify::focus-window', changed)]);
+        this._connections.push([apps, apps.connect('app-state-changed', changed)]);
+        const watchWindow = window => {
+            if (!window || this._windows.has(window)) return;
+            const id = window.connect('unmanaged', () => {
+                this._windows.delete(window);
+                changed();
+            });
+            this._windows.set(window, id);
+        };
+        global.get_window_actors().forEach(actor => watchWindow(actor.meta_window));
+        this._connections.push([global.display, global.display.connect('window-created', (_display, window) => {
+            watchWindow(window);
+            changed();
+        })]);
         this._indicator = new PanelMenu.Button(0.0, 'TempoLens');
         this._indicator.add_child(new St.Icon({icon_name: 'utilities-system-monitor-symbolic', style_class: 'system-status-icon'}));
         const open = new PopupMenu.PopupMenuItem('Open Dashboard');
@@ -33,6 +56,14 @@ export default class ActivityBridge extends Extension {
             () => { if (this._indicator) this._indicator.visible = true; },
             () => { if (this._indicator) this._indicator.visible = false; });
 
+    }
+    _changed() {
+        if (this._pending) return;
+        this._pending = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 250, () => {
+            this._pending = 0;
+            this._service?.emit_signal('ActivityChanged', new GLib.Variant('()', []));
+            return GLib.SOURCE_REMOVE;
+        });
     }
     _action(name) {
         Gio.DBus.session.call(APP, PATH, 'org.freedesktop.Application', 'ActivateAction',
@@ -52,9 +83,15 @@ export default class ActivityBridge extends Extension {
             if (actor.meta_window) add(tracker.get_window_app(actor.meta_window));
         }
         add(focused);
-        return JSON.stringify({focused: focused?.get_id() ?? '', apps: [...apps.values()]});
+        return JSON.stringify({events: true, focused: focused?.get_id() ?? '', apps: [...apps.values()]});
     }
     disable() {
+        if (this._pending) GLib.source_remove(this._pending);
+        this._pending = 0;
+        for (const [object, id] of this._connections ?? []) object.disconnect(id);
+        for (const [window, id] of this._windows ?? []) window.disconnect(id);
+        this._connections = [];
+        this._windows = null;
         if (this._watch) Gio.bus_unwatch_name(this._watch);
         this._indicator?.destroy();
         this._indicator = null;
