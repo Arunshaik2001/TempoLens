@@ -45,7 +45,15 @@ class Tracker:
         self.bridge = False
         self.locked = False
         self.idle = False
-        self.ticks = 0
+        self.activity = None
+        self.last_input = None
+        self.events = False
+        self.dirty = False
+        self.last_save = time.monotonic()
+        self.last_inventory = self.last_save
+        self.last_heartbeat = 0
+        self.pending = 0
+        self.monitors = []
         self.icon_attempts = set()
         self.inventory = []
         self.icon_queue = []
@@ -61,6 +69,55 @@ class Tracker:
     def save(self):
         with self.lock:
             private_write(self.file, self.state)
+            self.dirty = False
+            self.last_save = time.monotonic()
+
+    @staticmethod
+    def on_battery():
+        try:
+            for supply in Path("/sys/class/power_supply").iterdir():
+                if (supply / "type").read_text().strip() == "Battery":
+                    if (supply / "status").read_text().strip() == "Discharging":
+                        return True
+        except OSError:
+            pass
+        return False
+
+    def install_watchers(self):
+        self.signal_id = self.bus.signal_subscribe(
+            "org.gnome.Shell", "local.tempolens.Activity", "ActivityChanged",
+            "/local/tempolens/Activity", None, Gio.DBusSignalFlags.NONE,
+            lambda *args: self.schedule_check(), None)
+        self.lock_signal = self.bus.signal_subscribe(
+            "org.gnome.ScreenSaver", "org.gnome.ScreenSaver", "ActiveChanged",
+            "/org/gnome/ScreenSaver", None, Gio.DBusSignalFlags.NONE,
+            lambda *args: self.schedule_check(), None)
+        self.app_monitor = Gio.AppInfoMonitor.get()
+        self.app_monitor.connect("changed", lambda *_: self.refresh_inventory())
+        self.watch_inboxes()
+
+    def watch_inboxes(self):
+        folders = [ROOT / "Inbox", Path.home() / "snap/brave/common/tempolens/Inbox"]
+        if not hasattr(self, "watched"):
+            self.watched = set()
+        for folder in folders:
+            if folder in self.watched or not folder.is_dir(): continue
+            try:
+                monitor = Gio.File.new_for_path(str(folder)).monitor_directory(Gio.FileMonitorFlags.NONE, None)
+                monitor.connect("changed", lambda *_: self.schedule_check())
+                self.monitors.append(monitor)
+                self.watched.add(folder)
+            except GLib.Error:
+                pass
+
+    def schedule_check(self):
+        if not self.pending:
+            self.pending = GLib.timeout_add(150, self.check_pending)
+
+    def check_pending(self):
+        self.pending = 0
+        self.tick()
+        return GLib.SOURCE_REMOVE
 
     def refresh_inventory(self):
         apps = {}
@@ -145,71 +202,105 @@ class Tracker:
         b = self.state["buckets"].setdefault(key, {"day": day, "hour": stamp.hour, "kind": kind,
             "id": ident, "name": name, "system": system, "foreground": 0, "background": 0})
         b["foreground" if foreground else "background"] += seconds
+        self.dirty = True
 
-    def tick(self):
-        (ROOT / "heartbeat").touch()
-        self.drain()
-        now, wall = time.monotonic(), time.time()
+    def checkpoint(self, now, wall, newest_input):
         elapsed = now - self.last
-        start_wall = self.last_wall
-        self.last, self.last_wall = now, wall
-        self.ticks += 1
-        if self.ticks % 30 == 0: self.refresh_inventory()
-        for _ in range(min(5, len(self.icon_queue))):
-            self.cache_app_icon(self.icon_queue.pop(0))
-        try:
-            info = json.loads(self.call("org.gnome.Shell", "/local/tempolens/Activity",
-                                        "local.tempolens.Activity", "GetActivity"))
-            self.bridge = True
-        except (GLib.Error, ValueError):
-            self.bridge = False
-            self.focus = "GNOME bridge unavailable"
-            if self.ticks % 5 == 0: self.save()
-            return True
-        try:
-            self.locked = bool(self.call("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
-                                         "org.gnome.ScreenSaver", "GetActive"))
-        except GLib.Error:
-            # The shell bridge may be unavailable on a locked session.
-            self.locked = False
-        try:
-            idle_ms = self.call("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core",
-                                "org.gnome.Mutter.IdleMonitor", "GetIdletime")
-            self.idle = idle_ms / 1000 >= self.state["idleSeconds"]
-        except GLib.Error:
-            self.idle = False
-        focused = info.get("focused", "")
-        apps = info.get("apps", [])
-        self.focus = next((a["name"] for a in apps if a["id"] == focused), "No focused application")
-        if not self.state["paused"] and not self.locked and 0 < elapsed <= 6:
-            with self.lock:
-                cursor = start_wall
-                while cursor < wall:
+        wall_elapsed = wall - self.last_wall
+        start = self.last_wall
+        # Never charge sleep, clock changes or long interruptions to an app.
+        if (not self.activity or self.state["paused"] or self.locked
+                or elapsed <= 0 or elapsed > 90 or abs(wall_elapsed - elapsed) > 3):
+            return
+        focused = self.activity.get("focused", "")
+        apps = self.activity.get("apps", [])
+        boundaries = [start, wall]
+        for input_time in (self.last_input, newest_input):
+            if input_time is not None:
+                boundaries.extend(t for t in (input_time, input_time + self.state["idleSeconds"])
+                                  if start < t < wall)
+        for seen, _ in self.browser.values():
+            expiry = wall - (now - seen) + 150
+            if start < expiry < wall: boundaries.append(expiry)
+        boundaries = sorted(set(boundaries))
+        with self.lock:
+            for left, right in zip(boundaries, boundaries[1:]):
+                cursor = left
+                while cursor < right:
                     stamp = dt.datetime.fromtimestamp(cursor)
-                    end = min(wall, cursor + 3600 - stamp.minute * 60 - stamp.second - stamp.microsecond / 1e6)
+                    end = min(right, cursor + 3600 - stamp.minute * 60 - stamp.second - stamp.microsecond / 1e6)
                     seconds = end - cursor
                     if seconds <= 0: break
+                    midpoint = cursor + seconds / 2
+                    last_input = newest_input if newest_input is not None and newest_input <= midpoint else self.last_input
+                    active = last_input is None or midpoint - last_input < self.state["idleSeconds"]
                     for app in apps:
                         ident = app["id"]
                         if ident in ("tempolens.desktop", "local.tempolens.Desktop", "org.gnome.Shell.desktop"): continue
-                        self.cache_app_icon(ident, app["name"])
                         foreground = ident == focused
-                        if foreground and self.idle: continue
+                        if foreground and not active: continue
                         system = self.state["systemOverrides"].get(ident, ident in SYSTEM)
                         self.add("app", ident, app["name"], system, foreground, seconds, stamp)
                     sites = {}
                     for browser, (seen, report) in self.browser.items():
-                        if now - seen >= 150 or report.get("paused"): continue
-                        matches = any(any(part in a["id"].lower() for part in BROWSER_IDS[browser]) for a in apps)
-                        if not matches: continue
-                        front_browser = any(part in focused.lower() for part in BROWSER_IDS[browser])
+                        if now - (wall - midpoint) - seen >= 150 or report.get("paused"): continue
+                        if not any(any(part in a["id"].lower() for part in BROWSER_IDS[browser]) for a in apps): continue
+                        front = any(part in focused.lower() for part in BROWSER_IDS[browser])
                         for tab in report.get("tabs", []):
                             domain = tab.get("domain", "")
                             if domain:
-                                sites[domain] = sites.get(domain, False) or (front_browser and tab.get("selected", False))
+                                sites[domain] = sites.get(domain, False) or (front and tab.get("selected", False))
                     for domain, foreground in sites.items():
-                        if foreground and self.idle: continue
+                        if foreground and not active: continue
                         self.add("site", domain, domain, False, foreground, seconds, stamp)
                     cursor = end
-        if self.ticks % 5 == 0: self.save()
+
+    def tick(self):
+        now, wall = time.monotonic(), time.time()
+        try:
+            idle_ms = self.call("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core",
+                                "org.gnome.Mutter.IdleMonitor", "GetIdletime")
+            newest_input = wall - idle_ms / 1000
+        except GLib.Error:
+            newest_input = self.last_input
+        self.checkpoint(now, wall, newest_input)
+        self.last, self.last_wall, self.last_input = now, wall, newest_input
+        try:
+            self.locked = bool(self.call("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
+                                         "org.gnome.ScreenSaver", "GetActive"))
+        except GLib.Error:
+            # Keep the last known lock state until the service returns.
+            pass
+        self.idle = newest_input is not None and wall - newest_input >= self.state["idleSeconds"]
+        try:
+            self.activity = json.loads(self.call("org.gnome.Shell", "/local/tempolens/Activity",
+                                                 "local.tempolens.Activity", "GetActivity"))
+            self.bridge = True
+            self.events = bool(self.activity.get("events"))
+            focused = self.activity.get("focused", "")
+            self.focus = next((a["name"] for a in self.activity.get("apps", []) if a["id"] == focused),
+                              "No focused application")
+            for app in self.activity.get("apps", []):
+                if app["id"] not in self.icon_attempts:
+                    self.cache_app_icon(app["id"], app["name"])
+        except (GLib.Error, ValueError):
+            self.activity = None
+            self.bridge = self.events = False
+            self.focus = "GNOME bridge unavailable"
+        self.drain()
+        if now - self.last_heartbeat >= 30:
+            for root in (ROOT, Path.home() / "snap/brave/common/tempolens"):
+                try:
+                    if root.is_dir(): (root / "heartbeat").touch()
+                except OSError:
+                    pass
+            self.last_heartbeat = now
+            self.watch_inboxes()
+        if now - self.last_inventory >= 300:
+            self.refresh_inventory()
+            self.last_inventory = now
+        for _ in range(min(2, len(self.icon_queue))):
+            self.cache_app_icon(self.icon_queue.pop(0))
+        if self.dirty and now - self.last_save >= (60 if self.on_battery() else 30):
+            self.save()
         return True
