@@ -77,12 +77,14 @@ async function collectIcons(tabs, reports) {
   for (const i of order) {
     const domain = reports[i].domain;
     const data = iconCache[domain]?.data;
-    if (data && !sent.has(domain) && bytes + data.length < 700000) {
+    if (data && now - (iconCache[domain].sentAt || 0) >= 900000 &&
+        !sent.has(domain) && bytes + data.length < 700000) {
       reports[i].icon = data;
       sent.add(domain);
       bytes += data.length;
     }
   }
+  return {iconCache, sent};
 }
 
 async function snapshot() {
@@ -99,10 +101,15 @@ async function snapshot() {
         .filter(t => !t.incognito && domainOf(t.url))
         .map(t => ({url:t.url, favIconUrl:t.favIconUrl, id:String(t.id), domain:domainOf(t.url), selected:!!t.active && !!w.focused})));
       const tabs = sourceTabs.map(({id, domain, selected}) => ({id, domain, selected}));
-      await collectIcons(sourceTabs, tabs);
+      const {iconCache, sent} = await collectIcons(sourceTabs, tabs);
       const response = await chrome.runtime.sendNativeMessage(HOST, {type:"snapshot", browser, paused, tabs});
       if (!response || !response.ok) throw new Error(response?.error || "Local app connection failed");
-      await chrome.storage.local.set({status:"connected", platform:response.platform || "TempoLens", lastSync:Date.now(), tabCount:tabs.length,
+      const updates = {};
+      if (sent.size) {
+        for (const domain of sent) iconCache[domain].sentAt = Date.now();
+        updates.iconCache = iconCache;
+      }
+      await chrome.storage.local.set({...updates, status:"connected", platform:response.platform || "TempoLens", lastSync:Date.now(), tabCount:tabs.length,
         activeDomain:(tabs.find(t => t.selected) || {}).domain || "", sites: [...new Set(tabs.map(t => t.domain))].sort()});
     } catch (e) {
       await chrome.storage.local.set({status:"disconnected", error:String(e.message || e)});
@@ -111,20 +118,30 @@ async function snapshot() {
   running = false;
 }
 
-chrome.tabs.onActivated.addListener(snapshot);
+let scheduled;
+function scheduleSnapshot() {
+  clearTimeout(scheduled);
+  scheduled = setTimeout(snapshot, 300);
+}
+async function configureHeartbeat() {
+  const platform = await chrome.runtime.getPlatformInfo();
+  const minutes = platform.os === "mac" ? 2 : 1;
+  const alarm = await chrome.alarms.get("heartbeat");
+  if (!alarm || alarm.periodInMinutes !== minutes) {
+    await chrome.alarms.create("heartbeat", {periodInMinutes:minutes});
+  }
+}
+chrome.tabs.onActivated.addListener(scheduleSnapshot);
 chrome.tabs.onUpdated.addListener((_id, change) => {
-  if (change.url || change.status === "complete") snapshot();
+  if (change.url || change.status === "complete") scheduleSnapshot();
 });
-chrome.tabs.onRemoved.addListener(snapshot);
-chrome.tabs.onCreated.addListener(snapshot);
-chrome.tabs.onReplaced.addListener(snapshot);
-chrome.windows.onFocusChanged.addListener(snapshot);
-chrome.windows.onRemoved.addListener(snapshot);
-chrome.runtime.onStartup.addListener(snapshot);
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.alarms.create("heartbeat", {periodInMinutes:1});
-  snapshot();
-});
+chrome.tabs.onRemoved.addListener(scheduleSnapshot);
+chrome.tabs.onCreated.addListener(scheduleSnapshot);
+chrome.tabs.onReplaced.addListener(scheduleSnapshot);
+chrome.windows.onFocusChanged.addListener(scheduleSnapshot);
+chrome.windows.onRemoved.addListener(scheduleSnapshot);
+chrome.runtime.onStartup.addListener(() => { configureHeartbeat(); snapshot(); });
+chrome.runtime.onInstalled.addListener(() => { configureHeartbeat(); snapshot(); });
 chrome.alarms.onAlarm.addListener(a => { if (a.name === "heartbeat") snapshot(); });
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message.type === "refresh-icons") {
