@@ -17,6 +17,19 @@ import uuid
 PORT = 47832
 MAX_BODY = 32 * 1024 * 1024
 TAILSCALE_RANGE = ipaddress.ip_network("100.64.0.0/10")
+VPN_RANGES = tuple(ipaddress.ip_network(net) for net in
+                   ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"))
+
+def vpn_ipv4(value):
+    """Accept only explicit private/shared IPv4 addresses for a custom VPN."""
+    try:
+        address = ipaddress.ip_address((value or "").strip())
+    except ValueError:
+        raise ValueError("Enter a valid VPN IPv4 address.") from None
+    if address.version != 4 or not any(address in network for network in VPN_RANGES):
+        raise ValueError("Use a private or shared VPN IPv4 address.")
+    return address
+
 
 def tailscale_address():
     """Return the local Tailscale IPv4 address when the client is connected."""
@@ -60,16 +73,24 @@ class SyncServer:
         self.thread = None
         self.transport = "local"
         self.bind_host = None
+        self.allowed_peer = None
         self.lock = threading.Lock()
         self.peer_file = self.root / "peers.json"
         self.peers = json.loads(self.peer_file.read_text()) if self.peer_file.exists() else {}
 
-    def start(self, transport="local", tail_ip=None):
+    def start(self, transport="local", tail_ip=None, vpn_host=None, vpn_peer=None):
         if self.server:
             return
-        if transport not in ("local", "tailscale"):
+        if transport not in ("local", "tailscale", "vpn"):
             raise ValueError("Unknown sync transport")
-        bind_host = "0.0.0.0" if transport == "local" else (tail_ip or tailscale_address())
+        allowed_peer = None
+        if transport == "vpn":
+            bind_host = str(vpn_ipv4(vpn_host))
+            allowed_peer = vpn_ipv4(vpn_peer)
+            if str(allowed_peer) == bind_host:
+                raise ValueError("Ubuntu and Mac need different VPN addresses.")
+        else:
+            bind_host = "0.0.0.0" if transport == "local" else (tail_ip or tailscale_address())
         if transport == "tailscale" and bind_host:
             address = ipaddress.ip_address(bind_host)
             if address.version != 4 or address not in TAILSCALE_RANGE:
@@ -78,6 +99,7 @@ class SyncServer:
             raise RuntimeError("Tailscale is unavailable. Install it, sign in, and connect Ubuntu first.")
         self.transport = transport
         self.bind_host = bind_host
+        self.allowed_peer = allowed_peer
         cert, key = self.root / "sync-cert.pem", self.root / "sync-key.pem"
         if not cert.exists() or not key.exists():
             old = os.umask(0o077)
@@ -103,6 +125,8 @@ class SyncServer:
                     address = ipaddress.ip_address(self.client_address[0])
                     if parent.transport == "tailscale":
                         allowed = address.version == 4 and address in TAILSCALE_RANGE
+                    elif parent.transport == "vpn":
+                        allowed = address == parent.allowed_peer
                     else:
                         allowed = address.is_private or address.is_loopback
                     if not allowed:

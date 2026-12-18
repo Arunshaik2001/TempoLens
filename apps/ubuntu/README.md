@@ -28,7 +28,7 @@ These instructions target normal Brave and Chrome installations. For Snap Brave,
 
 ## Sync with Mac
 
-TempoLens offers two sync modes in Device sync. Ubuntu hosts the encrypted sync server, and the Mac connects to it. Only one server mode runs at a time.
+TempoLens offers three sync modes in Device sync. Ubuntu hosts the encrypted sync server, and the Mac connects to it. Only one server mode runs at a time.
 
 ### Local Network
 
@@ -45,7 +45,16 @@ TempoLens offers two sync modes in Device sync. Ubuntu hosts the encrypted sync 
 
 Tailscale mode uses the Ubuntu device's Tailscale IPv4 address and binds the server to that address. Allow TCP port 47832 from the Mac through the Ubuntu firewall and tailnet access rules if needed. The current implementation supports Tailscale's default IPv4 range. Switching modes on Ubuntu restarts the server on the selected network. Mac saves a separate pairing for each mode.
 
-The pairing code contains a secret. Transfer it privately. Sync uses TLS with a pinned certificate fingerprint and a random bearer token. Reset pairing code on Ubuntu to revoke codes for both modes, then pair again. Forget removes a stored device snapshot; a still paired Mac uploads it again on its next sync.
+### Custom VPN
+
+1. Connect both devices to a VPN that permits device-to-device traffic.
+2. On Ubuntu, choose Custom VPN. Enter Ubuntu's VPN IPv4 address and the Mac's VPN IPv4 address, then save and enable the server.
+3. Copy the pairing code privately. On Mac, select Custom VPN in Settings → Device sync and pair.
+4. Permit TCP port 47832 from the Mac's VPN address in the Ubuntu firewall if needed.
+
+Custom VPN binds to the entered Ubuntu address and accepts only the specified Mac source address, in addition to TLS certificate pinning and the pairing token. It supports RFC 1918 and shared-range IPv4 addresses. If the VPN changes addresses, update the settings and replace the pairing. VPNs that block peer traffic or translate the source address may require different VPN configuration. TempoLens cannot bypass those restrictions.
+
+The pairing code contains a secret. Transfer it privately. Sync uses TLS with a pinned certificate fingerprint and a random bearer token. Reset pairing code on Ubuntu to revoke codes for all modes, then pair again. Forget removes a stored device snapshot; a still paired Mac uploads it again on its next sync.
 
 The Mac syncs immediately and approximately every 30 seconds while both apps are running. It retains the last received snapshot when offline and retries when reachable. Activity remains on your devices. Data includes app identifiers, website domains, hourly foreground and background totals, and cached icons. Browser URLs and page titles are not included. Mac pairing credentials are stored in Keychain. Ubuntu data is stored under ~/.local/share/tempolens.
 
