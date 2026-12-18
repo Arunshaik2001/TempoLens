@@ -447,6 +447,17 @@ struct Shell: View {
                 Text("Closing or quitting the dashboard keeps tracking active. Use Stop Tracker in the menu bar to end tracking.")
                     .font(.system(size: 13)).foregroundStyle(Ink.muted)
             }.padding(20).panel()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Power efficiency").font(.system(size: 16, weight: .semibold))
+                    Spacer()
+                    Label(tracker.onBattery ? "On battery" : "External power",
+                          systemImage: tracker.onBattery ? "battery.50percent" : "powerplug")
+                        .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                }
+                Text("App changes are tracked as they happen. Routine checks run every 15 seconds on battery and 5 seconds on power. Sync runs about every 2 minutes on battery and every minute on power.")
+                    .font(.system(size: 13)).foregroundStyle(Ink.muted)
+            }.padding(20).panel()
             VStack(alignment: .leading, spacing: 18) {
                 Toggle("Pause all tracking", isOn: smooth(Binding(get: { tracker.state.paused }, set: { v in tracker.update { $0.paused = v } })))
                     .toggleStyle(SmoothSwitchStyle())
