@@ -23,6 +23,13 @@ struct Shell: View {
     private var colorScheme: ColorScheme? {
         appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil
     }
+    private func smooth<Value>(_ binding: Binding<Value>) -> Binding<Value> {
+        Binding(get: { binding.wrappedValue }, set: { value in
+            withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) {
+                binding.wrappedValue = value
+            }
+        })
+    }
     var body: some View {
         HStack(spacing: 0) {
             sidebar
@@ -57,7 +64,7 @@ struct Shell: View {
             Eyebrow(title: "Workspace").padding(.horizontal, 20).padding(.bottom, 10)
             ForEach(SectionPage.allCases) { item in
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { page = item }
+                    withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) { page = item }
                     if item == .today { date = Date() }
                 } label: {
                     HStack(spacing: 12) {
@@ -118,10 +125,10 @@ struct Shell: View {
             hero(selected)
             if tracker.reportDevice == "all" && !tracker.mergeDevices && !tracker.remoteDevices.isEmpty {
                 ForEach(["local"] + tracker.remoteDevices.values.sorted { $0.name < $1.name }.map(\.id), id: \.self) { device in
-                    DisclosureGroup(isExpanded: Binding(
+                    DisclosureGroup(isExpanded: smooth(Binding(
                         get: { reportExpanded.contains(device) },
                         set: { if $0 { reportExpanded.insert(device) } else { reportExpanded.remove(device) } }
-                    )) {
+                    ))) {
                         rankingPair(apps.filter { $0.deviceID == device }, sites.filter { $0.deviceID == device })
                             .padding(.top, 12)
                     } label: {
@@ -141,7 +148,7 @@ struct Shell: View {
     }
     @ViewBuilder var mergeControl: some View {
             if !tracker.remoteDevices.isEmpty {
-                Picker("Devices", selection: $tracker.reportDevice) {
+                Picker("Devices", selection: smooth($tracker.reportDevice)) {
                     Text("All devices").tag("all")
                     Text("This Mac").tag("local")
                     ForEach(tracker.remoteDevices.values.sorted { $0.name < $1.name }) { device in
@@ -151,10 +158,10 @@ struct Shell: View {
             }
 
         if !tracker.remoteDevices.isEmpty && tracker.reportDevice == "all" {
-            Toggle("Merge matching apps and websites", isOn: Binding(
+            Toggle("Merge matching apps and websites", isOn: smooth(Binding(
                 get: { tracker.mergeDevices },
                 set: { tracker.mergeDevices = $0 }
-            )).toggleStyle(.switch)
+            ))).toggleStyle(SmoothSwitchStyle())
                 .help("Combine matching entries across devices. Turn off to view each device separately.")
         }
     }
@@ -250,12 +257,12 @@ struct Shell: View {
                     .font(.system(size: 11)).foregroundStyle(Ink.muted)
             }
             Spacer()
-            Picker("Timing", selection: Binding<TrackingMode?>(
+            Picker("Timing", selection: smooth(Binding<TrackingMode?>(
                 get: { tracker.commonMode(row.keys) },
                 set: { choice in
                     if let choice = choice { tracker.setModes(row.keys, choice) }
                 }
-            )) {
+            ))) {
                 if tracker.commonMode(row.keys) == nil {
                     Text("Mixed").tag(nil as TrackingMode?)
                 }
@@ -283,17 +290,15 @@ struct Shell: View {
         return VStack(alignment: .leading, spacing: 18) {
             heading("Applications", "Choose how installed apps and websites contribute to reports.")
             mergeControl
-            Picker("Activity type", selection: $itemKind) {
-                Text("Applications").tag("app")
-                Text("Websites").tag("site")
-            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+            SmoothSegments(titles: [("Applications", "app"), ("Websites", "site")], selection: $itemKind)
+                .frame(maxWidth: 320)
                 .onChange(of: itemKind) { _, _ in search = "" }
             HStack {
                 TextField(itemKind == "app" ? "Search applications" : "Search websites", text: $search)
                     .textFieldStyle(.roundedBorder)
                 if itemKind == "app" {
-                    Toggle("Hide system apps", isOn: Binding(get: { tracker.state.hideSystem }, set: { v in tracker.update { $0.hideSystem = v } }))
-                        .toggleStyle(.switch)
+                    Toggle("Hide system apps", isOn: smooth(Binding(get: { tracker.state.hideSystem }, set: { v in tracker.update { $0.hideSystem = v } })))
+                        .toggleStyle(SmoothSwitchStyle()).fixedSize()
                 }
             }
             Eyebrow(title: "\(filtered.count) \(itemKind == "app" ? "applications" : "websites")")
@@ -306,10 +311,10 @@ struct Shell: View {
                 ForEach(devices, id: \.self) { device in
                     let rows = filtered.filter { $0.deviceID == device }
                     if !rows.isEmpty {
-                        DisclosureGroup(isExpanded: Binding(
+                        DisclosureGroup(isExpanded: smooth(Binding(
                             get: { !search.isEmpty || expandedDevices.contains(device) },
                             set: { if $0 { expandedDevices.insert(device) } else { expandedDevices.remove(device) } }
-                        )) {
+                        ))) {
                             VStack(spacing: 8) {
                                 ForEach(rows) { activityItem($0) }
                             }.padding(.top, 10)
@@ -413,9 +418,8 @@ struct Shell: View {
             syncSettings
             VStack(alignment: .leading, spacing: 12) {
                 Text("Appearance").font(.system(size: 16, weight: .semibold))
-                Picker("Theme", selection: $appearance) {
-                    ForEach(["System", "Light", "Dark"], id: \.self) { Text($0).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+                SmoothSegments(titles: [("System", "System"), ("Light", "Light"), ("Dark", "Dark")], selection: $appearance)
+                    .frame(maxWidth: 320)
             }.padding(20).panel()
             VStack(alignment: .leading, spacing: 8) {
                 Text("Menu bar tracking").font(.system(size: 16, weight: .semibold))
@@ -423,9 +427,11 @@ struct Shell: View {
                     .font(.system(size: 13)).foregroundStyle(Ink.muted)
             }.padding(20).panel()
             VStack(alignment: .leading, spacing: 18) {
-                Toggle("Pause all tracking", isOn: Binding(get: { tracker.state.paused }, set: { v in tracker.update { $0.paused = v } }))
-                Toggle("Hide system applications", isOn: Binding(get: { tracker.state.hideSystem }, set: { v in tracker.update { $0.hideSystem = v } }))
-                Picker("Mark Mac idle after", selection: Binding(get: { tracker.state.idleSeconds }, set: { v in tracker.update { $0.idleSeconds = v } })) {
+                Toggle("Pause all tracking", isOn: smooth(Binding(get: { tracker.state.paused }, set: { v in tracker.update { $0.paused = v } })))
+                    .toggleStyle(SmoothSwitchStyle())
+                Toggle("Hide system applications", isOn: smooth(Binding(get: { tracker.state.hideSystem }, set: { v in tracker.update { $0.hideSystem = v } })))
+                    .toggleStyle(SmoothSwitchStyle())
+                Picker("Mark Mac idle after", selection: smooth(Binding(get: { tracker.state.idleSeconds }, set: { v in tracker.update { $0.idleSeconds = v } }))) {
                     Text("1 minute").tag(60.0)
                     Text("5 minutes").tag(300.0)
                     Text("10 minutes").tag(600.0)
