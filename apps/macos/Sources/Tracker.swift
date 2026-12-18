@@ -25,6 +25,11 @@ struct Bucket: Codable {
     var foreground: Double = 0
     var background: Double = 0
 }
+struct InstalledApp: Codable, Identifiable {
+    var id: String
+    var name: String
+    var system: Bool
+}
 struct SavedState: Codable {
     var buckets: [String: Bucket] = [:]
     var modes: [String: TrackingMode] = [:]
@@ -45,6 +50,7 @@ struct ActivityRow: Identifiable {
     var background: Double
     var mode: TrackingMode
     var keys: [String] = []
+    var deviceID: String = "local"
     var iconKey: String { keys.first ?? id }
     var summed: Double = 0
     var total: Double { summed }
@@ -52,6 +58,7 @@ struct ActivityRow: Identifiable {
 
 final class Tracker: ObservableObject {
     @Published var state = SavedState()
+    @Published var installedApps: [InstalledApp] = []
     @Published var browsers: [String: BrowserState] = [:]
     @Published var currentApp = "Waiting for activity"
     @Published var idle = false
@@ -87,8 +94,27 @@ final class Tracker: ObservableObject {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         drainInbox()
+        refreshInstalledApps()
         initializeSync()
     }
+    func refreshInstalledApps() {
+        let fm = FileManager.default
+        let roots = ["/Applications", "/System/Applications", "/System/Applications/Utilities",
+                     "/Applications/Utilities", fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
+        var apps: [String: InstalledApp] = [:]
+        for root in roots {
+            for url in (try? fm.contentsOfDirectory(at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil,
+                                                    options: [.skipsHiddenFiles])) ?? [] where url.pathExtension == "app" {
+                guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier, id != Bundle.main.bundleIdentifier else { continue }
+                let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                    ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                    ?? url.deletingPathExtension().lastPathComponent
+                apps[id] = InstalledApp(id: id, name: name, system: url.path.hasPrefix("/System/"))
+            }
+        }
+        installedApps = apps.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
     func day(_ date: Date) -> String { dates.string(from: date) }
     func save() {
         if let data = try? JSONEncoder().encode(state) {
@@ -203,6 +229,7 @@ final class Tracker: ObservableObject {
         let start = last
         last = now
         ticks += 1
+        if ticks % 30 == 0 { refreshInstalledApps() }
         if ticks % 15 == 0 && pairing != nil { syncNow() }
         let workspace = NSWorkspace.shared
         let front = workspace.frontmostApplication
@@ -263,12 +290,23 @@ final class Tracker: ObservableObject {
                 sources.append((d.id, d.platform, Array(d.buckets.values)))
             }
         }
+        if day == nil && includeHidden {
+            let inventories: [String: [InstalledApp]] = ["local": installedApps].merging(
+                remoteDevices.mapValues { $0.inventory ?? [] }, uniquingKeysWith: { a, _ in a })
+            for index in sources.indices {
+                let device = sources[index].0
+                for app in inventories[device] ?? [] {
+                    sources[index].2.append(Bucket(day: "", hour: 0, kind: "app", id: app.id,
+                                                    name: app.name, system: app.system))
+                }
+            }
+        }
         let aliases = ["brave browser":"brave", "brave web browser":"brave", "google chrome":"chrome",
                        "firefox web browser":"firefox", "visual studio code":"vscode",
                        "chatgpt desktop":"chatgpt"]
         var result: [String: ActivityRow] = [:]
         var owners: [String: [String: String]] = [:]
-        for (device, platform, buckets) in sources {
+        for (device, _, buckets) in sources {
             for b in buckets where day == nil || b.day == day {
                 let key = b.kind + ":" + b.id
                 let system = state.systemOverrides[b.id] ?? b.system
@@ -289,9 +327,9 @@ final class Tracker: ObservableObject {
                     }
                 }
                 if result[group] == nil {
-                    let title = all && !mergeDevices ? b.name + " · " + platform : b.name
+                    let title = b.name
                     result[group] = ActivityRow(id: group, name: title, kind: b.kind,
-                        system: system, foreground: 0, background: 0, mode: timing, keys: [key])
+                        system: system, foreground: 0, background: 0, mode: timing, keys: [key], deviceID: device)
                 }
                 if result[group]?.keys.contains(key) == false { result[group]?.keys.append(key) }
                 result[group]?.foreground += b.foreground

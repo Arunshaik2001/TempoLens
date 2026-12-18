@@ -111,9 +111,26 @@ struct Shell: View {
             }
             mergeControl
             hero(selected)
-            HStack(alignment: .top, spacing: 16) {
-                ranking("Applications", icon: "square.stack.3d.up", rows: apps, tint: Ink.accent)
-                ranking("Websites", icon: "globe", rows: sites, tint: Ink.blue)
+            if tracker.reportDevice == "all" && !tracker.mergeDevices && !tracker.remoteDevices.isEmpty {
+                ForEach(["local"] + tracker.remoteDevices.values.sorted { $0.name < $1.name }.map(\.id), id: \.self) { device in
+                    DisclosureGroup(isExpanded: Binding(
+                        get: { reportExpanded.contains(device) },
+                        set: { if $0 { reportExpanded.insert(device) } else { reportExpanded.remove(device) } }
+                    )) {
+                        HStack(alignment: .top, spacing: 16) {
+                            ranking("Applications", icon: "square.stack.3d.up", rows: apps.filter { $0.deviceID == device }, tint: Ink.accent)
+                            ranking("Websites", icon: "globe", rows: sites.filter { $0.deviceID == device }, tint: Ink.blue)
+                        }.padding(.top, 12)
+                    } label: {
+                        Label(deviceTitle(device), systemImage: device == "local" ? "laptopcomputer" : "desktopcomputer")
+                            .font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.text)
+                    }.padding(16).panel()
+                }
+            } else {
+                HStack(alignment: .top, spacing: 16) {
+                    ranking("Applications", icon: "square.stack.3d.up", rows: apps, tint: Ink.accent)
+                    ranking("Websites", icon: "globe", rows: sites, tint: Ink.blue)
+                }
             }
             HStack(spacing: 8) {
                 Image(systemName: "info.circle").foregroundStyle(Ink.muted)
@@ -200,6 +217,38 @@ struct Shell: View {
     }
     @State private var search = ""
     @State private var itemKind = "app"
+    @State private var expandedDevices: Set<String> = ["local"]
+    @State private var reportExpanded: Set<String> = ["local"]
+    func deviceTitle(_ id: String) -> String {
+        if id == "local" { return "This Mac" }
+        if let device = tracker.remoteDevices[id] { return device.name + " · " + device.platform }
+        return "Device"
+    }
+    func activityItem(_ row: ActivityRow) -> some View {
+        HStack(spacing: 12) {
+            ItemIcon(row: row)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.name).font(.system(size: 14, weight: .semibold))
+                Text((row.system ? "System" : row.kind.capitalized) + " · " + duration(row.foreground) + " foreground")
+                    .font(.system(size: 11)).foregroundStyle(Ink.muted)
+            }
+            Spacer()
+            Picker("Timing", selection: Binding(get: { tracker.mode(row.iconKey) }, set: { choice in
+                tracker.update { state in for key in row.keys { state.modes[key] = choice } }
+            })) {
+                ForEach(TrackingMode.allCases) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().frame(width: 150)
+        }.padding(12).panel()
+            .contextMenu {
+                if row.kind == "app" {
+                    Button(row.system ? "Mark as user app" : "Mark as system app") {
+                        tracker.update { state in
+                            for key in row.keys { state.systemOverrides[String(key.dropFirst(4))] = !row.system }
+                        }
+                    }
+                }
+            }
+    }
     var applications: some View {
         let all = tracker.rows(for: nil, includeHidden: true, includeRemote: true)
         let filtered = all.filter {
@@ -207,7 +256,7 @@ struct Shell: View {
                 && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
         }
         return VStack(alignment: .leading, spacing: 18) {
-            heading("Applications", "Choose how each app and website contributes to reports.")
+            heading("Applications", "Choose how installed apps and websites contribute to reports.")
             mergeControl
             Picker("Activity type", selection: $itemKind) {
                 Text("Applications").tag("app")
@@ -227,26 +276,31 @@ struct Shell: View {
                 Text(itemKind == "app" ? "No matching applications yet." : "No matching websites yet.")
                     .foregroundStyle(Ink.muted).padding(16)
             }
-            ForEach(filtered) { row in
-                HStack(spacing: 12) {
-                    ItemIcon(row: row)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(row.name).font(.system(size: 14, weight: .semibold))
-                        Text(row.system ? "System · " + duration(row.foreground) + " foreground" : row.kind.capitalized + " · " + duration(row.foreground) + " foreground")
-                            .font(.system(size: 11)).foregroundStyle(Ink.muted)
-                    }
-                    Spacer()
-                    Picker("Timing", selection: Binding(get: { tracker.mode(row.iconKey) }, set: { choice in tracker.update { state in for key in row.keys { state.modes[key] = choice } } })) {
-                        ForEach(TrackingMode.allCases) { Text($0.rawValue).tag($0) }
-                    }.labelsHidden().frame(width: 150)
-                }.padding(12).panel()
-                    .contextMenu {
-                        if row.kind == "app" {
-                            Button(row.system ? "Mark as user app" : "Mark as system app") {
-                                tracker.update { state in for key in row.keys { state.systemOverrides[String(key.dropFirst(4))] = !row.system } }
-                            }
+            if tracker.reportDevice == "all" && !tracker.mergeDevices && !tracker.remoteDevices.isEmpty {
+                let devices = ["local"] + tracker.remoteDevices.values.sorted { $0.name < $1.name }.map(\.id)
+                ForEach(devices, id: \.self) { device in
+                    let rows = filtered.filter { $0.deviceID == device }
+                    if !rows.isEmpty {
+                        DisclosureGroup(isExpanded: Binding(
+                            get: { !search.isEmpty || expandedDevices.contains(device) },
+                            set: { if $0 { expandedDevices.insert(device) } else { expandedDevices.remove(device) } }
+                        )) {
+                            VStack(spacing: 8) {
+                                ForEach(rows) { activityItem($0) }
+                            }.padding(.top, 10)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: device == "local" ? "laptopcomputer" : "desktopcomputer")
+                                    .foregroundStyle(Ink.accent)
+                                Text(deviceTitle(device)).font(.system(size: 15, weight: .semibold))
+                                Spacer()
+                                Text("\(rows.count) items").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            }.padding(.vertical, 8)
                         }
                     }
+                }
+            } else {
+                ForEach(filtered) { activityItem($0) }
             }
         }
     }

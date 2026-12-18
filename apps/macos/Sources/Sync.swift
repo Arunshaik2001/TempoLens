@@ -9,6 +9,7 @@ struct SyncDevice: Codable, Identifiable {
     var platform: String
     var buckets: [String: Bucket]
     var icons: [String: String]? = nil
+    var inventory: [InstalledApp]? = nil
 }
 struct Pairing: Codable {
     var host: String
@@ -124,8 +125,14 @@ extension Tracker {
         syncInFlight = true
         syncStatus = "Syncing…"
         let generation = syncGeneration
+        var iconBuckets = state.buckets
+        for app in installedApps {
+            iconBuckets["inventory|" + app.id] = Bucket(day: "", hour: 0, kind: "app", id: app.id,
+                                                        name: app.name, system: app.system)
+        }
         let device = SyncDevice(id: deviceID, name: Host.current().localizedName ?? "Mac",
-                                platform: "Mac", buckets: state.buckets, icons: IconStore.shared.export(state.buckets))
+                                platform: "Mac", buckets: state.buckets, icons: IconStore.shared.export(iconBuckets),
+                                inventory: installedApps)
         SyncClient().send(device, pairing: pairing) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
