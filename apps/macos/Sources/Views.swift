@@ -256,7 +256,7 @@ struct Shell: View {
                 && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
         }
         return VStack(alignment: .leading, spacing: 18) {
-            heading("Applications", "Choose how each app and website contributes to reports.")
+            heading("Applications", "Choose how installed apps and websites contribute to reports.")
             mergeControl
             Picker("Activity type", selection: $itemKind) {
                 Text("Applications").tag("app")
