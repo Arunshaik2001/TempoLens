@@ -1,6 +1,8 @@
 import AppKit
 import SwiftUI
 import CoreGraphics
+import IOKit.ps
+import Darwin
 
 enum TrackingMode: String, Codable, CaseIterable, Identifiable {
     case foreground = "Foreground only", background = "Background only", both = "Both", excluded = "Excluded"
@@ -25,7 +27,7 @@ struct Bucket: Codable {
     var foreground: Double = 0
     var background: Double = 0
 }
-struct InstalledApp: Codable, Identifiable {
+struct InstalledApp: Codable, Identifiable, Equatable {
     var id: String
     var name: String
     var system: Bool
@@ -56,6 +58,18 @@ struct ActivityRow: Identifiable {
     var total: Double { summed }
 }
 
+private struct TrackedApp {
+    let id: String
+    let name: String
+    let system: Bool
+    let foreground: Bool
+}
+
+private struct TrackedSite {
+    var until: Date
+    var foregroundUntil: Date?
+}
+
 final class Tracker: ObservableObject {
     @Published var state = SavedState()
     @Published var installedApps: [InstalledApp] = []
@@ -76,9 +90,21 @@ final class Tracker: ObservableObject {
     var syncGeneration = 0
     let root: URL
     private var last = Date()
-    private var ticks = 0
+    @Published private(set) var onBattery = false
     private var timer: Timer?
+    private var inboxWatcher: DispatchSourceFileSystemObject?
+    private var inboxWork: DispatchWorkItem?
     private var observers: [NSObjectProtocol] = []
+    private var apps: [TrackedApp] = []
+    private var sites: [String: TrackedSite] = [:]
+    private var lastInput = Date()
+    private var lastSave = Date()
+    private var lastSync = Date()
+    private var lastInventory = Date()
+    private var lastReconcile = Date()
+    private var suspensionReasons = Set<String>()
+    private var dirty = false
+    private let writer = DispatchQueue(label: "com.tempolens.history-writer", qos: .utility)
     private let dates = DateFormatter()
 
     init() {
@@ -91,11 +117,13 @@ final class Tracker: ObservableObject {
         installObservers()
         installHosts()
         _ = try? prepareExtensionFolder()
-        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        lastInput = inputDate(at: last)
+        onBattery = Self.usingBattery()
         drainInbox()
+        refreshSnapshot()
         refreshInstalledApps()
+        installInboxWatcher()
+        scheduleTimer()
         initializeSync()
     }
     func refreshInstalledApps() {
@@ -113,27 +141,35 @@ final class Tracker: ObservableObject {
                 apps[id] = InstalledApp(id: id, name: name, system: url.path.hasPrefix("/System/"))
             }
         }
-        installedApps = apps.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let inventory = apps.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if inventory != installedApps { installedApps = inventory }
     }
 
     func day(_ date: Date) -> String { dates.string(from: date) }
-    func save() {
-        if let data = try? JSONEncoder().encode(state) {
-            try? data.write(to: root.appendingPathComponent("history.json"), options: .atomic)
+    // Encode and write off the main thread. The serial queue preserves save order.
+    func save(wait: Bool = false) {
+        let snapshot = state
+        let file = root.appendingPathComponent("history.json")
+        let write = {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: file, options: .atomic)
+            }
         }
+        if wait { writer.sync(execute: write) } else { writer.async(execute: write) }
+        dirty = false
+        lastSave = Date()
     }
     func update(_ change: (inout SavedState) -> Void) {
         var next = state
         change(&next)
-        if next.paused != state.paused {
-            // Account for the current interval using the previous pause state.
-            tick()
-            next.buckets = state.buckets
-            last = Date()
-        }
+        // Attribute elapsed time using the previous settings before applying changes.
+        checkpoint(at: Date())
+        next.buckets = state.buckets
         state = next
+        refreshSnapshot()
         save()
     }
+    func markSyncAttempt() { lastSync = Date() }
     func commonMode(_ keys: [String]) -> TrackingMode? {
         let choices = Set(keys.map { mode($0) })
         return choices.count == 1 ? choices.first : nil
@@ -143,25 +179,94 @@ final class Tracker: ObservableObject {
     }
     func setMode(_ id: String, _ mode: TrackingMode) { update { $0.modes[id] = mode } }
     func mode(_ id: String) -> TrackingMode { state.modes[id] ?? .foreground }
+    private static func usingBattery() -> Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return source as String == kIOPSBatteryPowerValue
+    }
+    private func scheduleTimer() {
+        timer?.invalidate()
+        guard !locked else { return }
+        let interval: TimeInterval = onBattery ? 15 : 5
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.tick() }
+        timer.tolerance = interval * 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+    private func installInboxWatcher() {
+        let fd = open(root.appendingPathComponent("Inbox").path, O_EVTONLY)
+        guard fd >= 0 else { return } // Periodic reconciliation remains available.
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+        source.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            self.inboxWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self = self else { return }
+                let files = (try? FileManager.default.contentsOfDirectory(atPath: self.root.appendingPathComponent("Inbox").path)) ?? []
+                if files.contains(where: { $0.hasSuffix(".json") }) { self.environmentChanged() }
+            }
+            self.inboxWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        }
+        source.setCancelHandler { close(fd) }
+        inboxWatcher = source
+        source.resume()
+    }
+    private func environmentChanged() {
+        checkpoint(at: Date())
+        drainInbox()
+        refreshSnapshot()
+    }
+    private func suspendTracking(_ reason: String) {
+        suspensionReasons.insert(reason)
+        guard !locked else { return }
+        checkpoint(at: Date())
+        locked = true
+        timer?.invalidate()
+        save(wait: true)
+    }
+    private func resumeTracking(_ reason: String) {
+        suspensionReasons.remove(reason)
+        guard locked, suspensionReasons.isEmpty else { return }
+        locked = false
+        last = Date()
+        lastInput = inputDate(at: last)
+        onBattery = Self.usingBattery()
+        drainInbox()
+        refreshSnapshot()
+        scheduleTimer()
+        if pairing != nil { syncNow() }
+    }
     func installObservers() {
         let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didLaunchApplicationNotification,
+                     NSWorkspace.didTerminateApplicationNotification] {
             observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.locked = true; self?.save(); self?.last = Date()
+                self?.environmentChanged()
             })
         }
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+        for (name, reason) in [(NSWorkspace.willSleepNotification, "system"), (NSWorkspace.screensDidSleepNotification, "screen")] {
             observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.locked = false; self?.last = Date()
+                self?.suspendTracking(reason)
+            })
+        }
+        for (name, reason) in [(NSWorkspace.didWakeNotification, "system"), (NSWorkspace.screensDidWakeNotification, "screen")] {
+            observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.resumeTracking(reason)
             })
         }
         let distributed = DistributedNotificationCenter.default()
-        for (name, value) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
-            observers.append(distributed.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
-                self?.locked = value; self?.last = Date(); self?.save()
-            })
-        }
-        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in self?.save() })
+        observers.append(distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+            self?.suspendTracking("session")
+        })
+        observers.append(distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
+            self?.resumeTracking("session")
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self else { return }
+            self.checkpoint(at: Date())
+            self.save(wait: true)
+        })
     }
     func prepareExtensionFolder() throws -> URL {
         guard let resources = Bundle.main.resourceURL else {
@@ -227,77 +332,122 @@ final class Tracker: ObservableObject {
     }
     func connected(_ name: String) -> Bool {
         guard let b = browsers[name] else { return false }
-        return Date().timeIntervalSince(b.received) < 150
+        return Date().timeIntervalSince(b.received) < 300
     }
-    private func add(to buckets: inout [String: Bucket], kind: String, id: String, name: String, system: Bool, foreground: Bool, seconds: Double, date: Date) {
-        let dayKey = day(date)
-        let hour = Calendar.current.component(.hour, from: date)
-        let key = "\(dayKey)|\(hour)|\(kind)|\(id)"
-        var b = buckets[key] ?? Bucket(day: dayKey, hour: hour, kind: kind, id: id, name: name, system: system)
-        if foreground { b.foreground += seconds } else { b.background += seconds }
-        buckets[key] = b
+    private func inputDate(at now: Date) -> Date {
+        let types: [CGEventType] = [.mouseMoved, .keyDown, .leftMouseDown, .scrollWheel]
+        let seconds = types.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }
+            .filter { $0.isFinite && $0 >= 0 }.min() ?? 0
+        return now.addingTimeInterval(-min(seconds, 604800))
     }
-    func tick() {
-        drainInbox()
-        let now = Date()
-        let elapsed = now.timeIntervalSince(last)
-        let start = last
-        last = now
-        ticks += 1
-        if ticks % 30 == 0 { refreshInstalledApps() }
-        if ticks % 15 == 0 && pairing != nil { syncNow() }
+    private func refreshSnapshot() {
         let workspace = NSWorkspace.shared
         let front = workspace.frontmostApplication
-        let appName = front?.localizedName ?? "Unknown"
-        if currentApp != appName { currentApp = appName }
-        let eventTypes: [CGEventType] = [.mouseMoved, .keyDown, .leftMouseDown, .scrollWheel]
-        let sinceInput = eventTypes.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
-        let isIdle = sinceInput >= state.idleSeconds
-        if idle != isIdle { idle = isIdle }
-        guard !state.paused, !locked, elapsed > 0, elapsed <= 6 else {
-            if ticks % 5 == 0 { save() }
-            return
-        }
+        let name = front?.localizedName ?? "Unknown"
+        if currentApp != name { currentApp = name }
+        let running = workspace.runningApplications
         let browserIDs = ["com.brave.Browser": "Brave", "com.google.Chrome": "Chrome"]
-        // Split samples at hour boundaries so daily and hourly reports stay aligned.
-        var buckets = state.buckets
-        var cursor = start
-        while cursor < now {
-            let nextHour = Calendar.current.nextDate(after: cursor, matching: DateComponents(minute: 0, second: 0), matchingPolicy: .nextTime) ?? now
-            let end = min(nextHour, now)
-            let seconds = end.timeIntervalSince(cursor)
-            if seconds <= 0 { break }
-            for app in workspace.runningApplications {
-                guard let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier,
-                      app.activationPolicy != .prohibited else { continue }
-                IconStore.shared.capture(id, running: app)
-                let isFront = app.processIdentifier == front?.processIdentifier
-                let browser = browserIDs[id] != nil || ["com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "company.thebrowser.Browser"].contains(id)
-                let path = app.bundleURL?.path ?? ""
-                let system = state.systemOverrides[id] ?? (!browser && (path.hasPrefix("/System/") || id == "com.apple.finder"))
-                if isFront && idle { continue }
-                add(to: &buckets, kind: "app", id: id, name: app.localizedName ?? id, system: system, foreground: isFront, seconds: seconds, date: cursor)
-            }
-            let runningIDs = Set(workspace.runningApplications.compactMap { $0.bundleIdentifier })
-            let frontBrowser = front?.bundleIdentifier.flatMap { browserIDs[$0] }
-            var sites: [String: Bool] = [:]
-            for (name, b) in browsers where connected(name) && !b.report.paused {
-                let bundleID = browserIDs.first(where: { $0.value == name })?.key ?? ""
-                guard runningIDs.contains(bundleID) else { continue }
-                for tab in b.report.tabs {
-                    // Count each domain once per interval, even with duplicate tabs.
-                    sites[tab.domain] = (sites[tab.domain] ?? false) || (frontBrowser == name && tab.selected)
-                }
-            }
-            for (domain, isFront) in sites {
-                if isFront && idle { continue }
-                add(to: &buckets, kind: "site", id: domain, name: domain, system: false, foreground: isFront, seconds: seconds, date: cursor)
-            }
-            cursor = end
+        apps = running.compactMap { app in
+            guard let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier,
+                  app.activationPolicy != .prohibited else { return nil }
+            let browser = browserIDs[id] != nil || ["com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "company.thebrowser.Browser"].contains(id)
+            let system = state.systemOverrides[id] ?? (!browser && ((app.bundleURL?.path ?? "").hasPrefix("/System/") || id == "com.apple.finder"))
+            return TrackedApp(id: id, name: app.localizedName ?? id, system: system,
+                              foreground: app.processIdentifier == front?.processIdentifier)
         }
-        // Publish one snapshot per sample so controls retain their identity.
-        state.buckets = buckets
-        if ticks % 5 == 0 { save() }
+        let ids = Set(running.compactMap { $0.bundleIdentifier })
+        let frontBrowser = front?.bundleIdentifier.flatMap { browserIDs[$0] }
+        var result: [String: TrackedSite] = [:]
+        for (bundle, browser) in browserIDs {
+            guard ids.contains(bundle), let report = browsers[browser], !report.report.paused else { continue }
+            let until = report.received.addingTimeInterval(300)
+            for tab in report.report.tabs {
+                let foreground = frontBrowser == browser && tab.selected
+                var site = result[tab.domain] ?? TrackedSite(until: until, foregroundUntil: nil)
+                site.until = max(site.until, until)
+                if foreground { site.foregroundUntil = max(site.foregroundUntil ?? .distantPast, until) }
+                result[tab.domain] = site
+            }
+        }
+        sites = result
+    }
+    private func checkpoint(at now: Date) {
+        let start = last
+        let latest = inputDate(at: now)
+        let previousInput = lastInput
+        last = now
+        lastInput = max(previousInput, latest)
+        let isIdle = now.timeIntervalSince(lastInput) >= state.idleSeconds
+        if idle != isIdle { idle = isIdle }
+        guard !state.paused, !locked, now > start, now.timeIntervalSince(start) <= 120 else { return }
+        // Split at idle and browser expiry boundaries as well as hour boundaries.
+        var boundaries = [start, now]
+        for date in [previousInput.addingTimeInterval(state.idleSeconds), latest,
+                     latest.addingTimeInterval(state.idleSeconds)] + sites.values.flatMap({ [$0.until, $0.foregroundUntil].compactMap { $0 } }) {
+            if date > start && date < now { boundaries.append(date) }
+        }
+        boundaries = Array(Set(boundaries)).sorted()
+        var buckets = state.buckets
+        var changed = false
+        for index in 0..<(boundaries.count - 1) {
+            var cursor = boundaries[index]
+            let limit = boundaries[index + 1]
+            while cursor < limit {
+                let hourEnd = Calendar.current.dateInterval(of: .hour, for: cursor)?.end ?? limit
+                let end = min(limit, hourEnd)
+                let seconds = end.timeIntervalSince(cursor)
+                guard seconds > 0 else { break }
+                let midpoint = cursor.addingTimeInterval(seconds / 2)
+                let input = midpoint >= latest ? latest : previousInput
+                let active = midpoint.timeIntervalSince(input) < state.idleSeconds
+                let dayKey = day(cursor)
+                let hour = Calendar.current.component(.hour, from: cursor)
+                func add(_ kind: String, _ id: String, _ name: String, _ system: Bool, _ foreground: Bool) {
+                    let key = "\(dayKey)|\(hour)|\(kind)|\(id)"
+                    var bucket = buckets[key] ?? Bucket(day: dayKey, hour: hour, kind: kind, id: id, name: name, system: system)
+                    if foreground { bucket.foreground += seconds } else { bucket.background += seconds }
+                    buckets[key] = bucket
+                    changed = true
+                }
+                for app in apps where !app.foreground || active {
+                    add("app", app.id, app.name, app.system, app.foreground)
+                }
+                for (domain, site) in sites where midpoint < site.until {
+                    let front = site.foregroundUntil.map { midpoint < $0 } ?? false
+                    if !front || active { add("site", domain, domain, false, front) }
+                }
+                cursor = end
+            }
+        }
+        if changed {
+            state.buckets = buckets
+            dirty = true
+        }
+    }
+    func tick() {
+        let now = Date()
+        checkpoint(at: now)
+        drainInbox()
+        if now.timeIntervalSince(lastReconcile) >= 60 {
+            refreshSnapshot()
+            lastReconcile = now
+        } else {
+            // Inbox events are normally handled by the watcher; reconcile if it is unavailable.
+            if inboxWatcher == nil { refreshSnapshot() }
+        }
+        if now.timeIntervalSince(lastInventory) >= 300 {
+            refreshInstalledApps()
+            lastInventory = now
+        }
+        if dirty && now.timeIntervalSince(lastSave) >= (onBattery ? 60 : 30) { save() }
+        let power = Self.usingBattery()
+        if power != onBattery {
+            onBattery = power
+            scheduleTimer()
+        }
+        if pairing != nil && now.timeIntervalSince(lastSync) >= (onBattery ? 120 : 60) {
+            syncNow()
+        }
     }
     func rows(for day: String?, includeHidden: Bool = false, includeRemote: Bool = false) -> [ActivityRow] {
         let all = includeRemote && reportDevice == "all" && !remoteDevices.isEmpty
