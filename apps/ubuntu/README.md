@@ -28,15 +28,26 @@ These instructions target normal Brave and Chrome installations. For Snap Brave,
 
 ## Sync with Mac
 
-1. Put the Ubuntu PC and Mac on the same trusted local network.
-2. On Ubuntu open Device sync. Check the network address and save it if needed. Turn on Local sync server.
-3. Choose Copy pairing code. Transfer the code privately to the Mac.
-4. Install TempoLens 0.2.0 on the Mac, put it in /Applications, and open it. In Settings paste the code and choose Pair device. Allow local network access if macOS asks.
-5. The Mac syncs immediately and about every 30 seconds while both apps are running. Today and History offer All devices and individual device views. The Ubuntu dashboard receives the Mac snapshot when the Mac syncs.
+TempoLens offers two sync modes in Device sync. Ubuntu hosts the encrypted sync server, and the Mac connects to it. Only one server mode runs at a time.
 
-Ubuntu listens on TCP port 47832. If a firewall blocks the connection, allow that port from the Mac's LAN address in your firewall. The server uses TLS with a certificate fingerprint pinned by the pairing code and a random bearer token. The code grants access to the shared activity data, so keep it private. Reset pairing code on Ubuntu to revoke existing codes and pair again. Forget removes a stored device snapshot; a still paired Mac will upload it again on its next sync.
+### Local Network
 
-Ubuntu is the sync server. When it is offline, the Mac keeps its last received snapshot and retries when it can reach Ubuntu again. There is no cloud service. Data includes app identifiers, website domains, hourly foreground and background totals, and cached website icons. Browser URLs and page titles are not included. Pairing credentials on the Mac are stored in Keychain. Ubuntu data and credentials are stored under ~/.local/share/tempolens.
+1. Connect both devices to the same reachable, trusted LAN.
+2. On Ubuntu, select Local Network, verify the Ubuntu address, and enable the sync server.
+3. Copy the pairing code. On Mac, open Settings → Device sync, select Local Network, and paste the code.
+
+### Tailscale
+
+1. Install Tailscale on both devices and sign into the same tailnet. See https://tailscale.com/docs/how-to/quickstart.
+2. On Ubuntu, select Tailscale in Device sync. Refresh status if needed, then enable the server.
+3. Copy the pairing code. On Mac, select Tailscale in Settings → Device sync and paste the code.
+4. Keep Tailscale connected on both devices. The Mac can then sync across different networks.
+
+Tailscale mode uses the Ubuntu device's Tailscale IPv4 address and binds the server to that address. Allow TCP port 47832 from the Mac through the Ubuntu firewall and tailnet access rules if needed. The current implementation supports Tailscale's default IPv4 range. Switching modes on Ubuntu restarts the server on the selected network. Mac saves a separate pairing for each mode.
+
+The pairing code contains a secret. Transfer it privately. Sync uses TLS with a pinned certificate fingerprint and a random bearer token. Reset pairing code on Ubuntu to revoke codes for both modes, then pair again. Forget removes a stored device snapshot; a still paired Mac uploads it again on its next sync.
+
+The Mac syncs immediately and approximately every 30 seconds while both apps are running. It retains the last received snapshot when offline and retries when reachable. Activity remains on your devices. Data includes app identifiers, website domains, hourly foreground and background totals, and cached icons. Browser URLs and page titles are not included. Mac pairing credentials are stored in Keychain. Ubuntu data is stored under ~/.local/share/tempolens.
 
 ## Timing and limitations
 
