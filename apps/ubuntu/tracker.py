@@ -51,7 +51,7 @@ class Tracker:
         self.dirty = False
         self.last_save = time.monotonic()
         self.last_inventory = self.last_save
-        self.last_heartbeat = 0
+        self.last_heartbeat = float('-inf')
         self.pending = 0
         self.monitors = []
         self.icon_attempts = set()
