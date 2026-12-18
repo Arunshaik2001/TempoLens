@@ -122,9 +122,23 @@ final class Tracker: ObservableObject {
         }
     }
     func update(_ change: (inout SavedState) -> Void) {
-        change(&state)
-        last = Date()
+        var next = state
+        change(&next)
+        if next.paused != state.paused {
+            // Account for the current interval using the previous pause state.
+            tick()
+            next.buckets = state.buckets
+            last = Date()
+        }
+        state = next
         save()
+    }
+    func commonMode(_ keys: [String]) -> TrackingMode? {
+        let choices = Set(keys.map { mode($0) })
+        return choices.count == 1 ? choices.first : nil
+    }
+    func setModes(_ keys: [String], _ mode: TrackingMode) {
+        update { state in for key in keys { state.modes[key] = mode } }
     }
     func setMode(_ id: String, _ mode: TrackingMode) { update { $0.modes[id] = mode } }
     func mode(_ id: String) -> TrackingMode { state.modes[id] ?? .foreground }
@@ -214,13 +228,13 @@ final class Tracker: ObservableObject {
         guard let b = browsers[name] else { return false }
         return Date().timeIntervalSince(b.received) < 150
     }
-    private func add(kind: String, id: String, name: String, system: Bool, foreground: Bool, seconds: Double, date: Date) {
+    private func add(to buckets: inout [String: Bucket], kind: String, id: String, name: String, system: Bool, foreground: Bool, seconds: Double, date: Date) {
         let dayKey = day(date)
         let hour = Calendar.current.component(.hour, from: date)
         let key = "\(dayKey)|\(hour)|\(kind)|\(id)"
-        var b = state.buckets[key] ?? Bucket(day: dayKey, hour: hour, kind: kind, id: id, name: name, system: system)
+        var b = buckets[key] ?? Bucket(day: dayKey, hour: hour, kind: kind, id: id, name: name, system: system)
         if foreground { b.foreground += seconds } else { b.background += seconds }
-        state.buckets[key] = b
+        buckets[key] = b
     }
     func tick() {
         drainInbox()
@@ -233,16 +247,19 @@ final class Tracker: ObservableObject {
         if ticks % 15 == 0 && pairing != nil { syncNow() }
         let workspace = NSWorkspace.shared
         let front = workspace.frontmostApplication
-        currentApp = front?.localizedName ?? "Unknown"
+        let appName = front?.localizedName ?? "Unknown"
+        if currentApp != appName { currentApp = appName }
         let eventTypes: [CGEventType] = [.mouseMoved, .keyDown, .leftMouseDown, .scrollWheel]
         let sinceInput = eventTypes.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
-        idle = sinceInput >= state.idleSeconds
+        let isIdle = sinceInput >= state.idleSeconds
+        if idle != isIdle { idle = isIdle }
         guard !state.paused, !locked, elapsed > 0, elapsed <= 6 else {
             if ticks % 5 == 0 { save() }
             return
         }
         let browserIDs = ["com.brave.Browser": "Brave", "com.google.Chrome": "Chrome"]
         // Split samples at hour boundaries so daily and hourly reports stay aligned.
+        var buckets = state.buckets
         var cursor = start
         while cursor < now {
             let nextHour = Calendar.current.nextDate(after: cursor, matching: DateComponents(minute: 0, second: 0), matchingPolicy: .nextTime) ?? now
@@ -258,7 +275,7 @@ final class Tracker: ObservableObject {
                 let path = app.bundleURL?.path ?? ""
                 let system = state.systemOverrides[id] ?? (!browser && (path.hasPrefix("/System/") || id == "com.apple.finder"))
                 if isFront && idle { continue }
-                add(kind: "app", id: id, name: app.localizedName ?? id, system: system, foreground: isFront, seconds: seconds, date: cursor)
+                add(to: &buckets, kind: "app", id: id, name: app.localizedName ?? id, system: system, foreground: isFront, seconds: seconds, date: cursor)
             }
             let runningIDs = Set(workspace.runningApplications.compactMap { $0.bundleIdentifier })
             let frontBrowser = front?.bundleIdentifier.flatMap { browserIDs[$0] }
@@ -273,10 +290,12 @@ final class Tracker: ObservableObject {
             }
             for (domain, isFront) in sites {
                 if isFront && idle { continue }
-                add(kind: "site", id: domain, name: domain, system: false, foreground: isFront, seconds: seconds, date: cursor)
+                add(to: &buckets, kind: "site", id: domain, name: domain, system: false, foreground: isFront, seconds: seconds, date: cursor)
             }
             cursor = end
         }
+        // Publish one snapshot per sample so controls retain their identity.
+        state.buckets = buckets
         if ticks % 5 == 0 { save() }
     }
     func rows(for day: String?, includeHidden: Bool = false, includeRemote: Bool = false) -> [ActivityRow] {

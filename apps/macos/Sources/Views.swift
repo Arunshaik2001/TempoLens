@@ -151,7 +151,11 @@ struct Shell: View {
             }
 
         if !tracker.remoteDevices.isEmpty && tracker.reportDevice == "all" {
-            Toggle("Merge matching apps and websites", isOn: $tracker.mergeDevices).toggleStyle(.switch)
+            Toggle("Merge matching apps and websites", isOn: Binding(
+                get: { tracker.mergeDevices },
+                set: { tracker.mergeDevices = $0 }
+            )).toggleStyle(.switch)
+                .help("Combine matching entries across devices. Turn off to view each device separately.")
         }
     }
     func hero(_ day: String) -> some View {
@@ -246,10 +250,18 @@ struct Shell: View {
                     .font(.system(size: 11)).foregroundStyle(Ink.muted)
             }
             Spacer()
-            Picker("Timing", selection: Binding(get: { tracker.mode(row.iconKey) }, set: { choice in
-                tracker.update { state in for key in row.keys { state.modes[key] = choice } }
-            })) {
-                ForEach(TrackingMode.allCases) { Text($0.rawValue).tag($0) }
+            Picker("Timing", selection: Binding<TrackingMode?>(
+                get: { tracker.commonMode(row.keys) },
+                set: { choice in
+                    if let choice = choice { tracker.setModes(row.keys, choice) }
+                }
+            )) {
+                if tracker.commonMode(row.keys) == nil {
+                    Text("Mixed").tag(nil as TrackingMode?)
+                }
+                ForEach(TrackingMode.allCases) { mode in
+                    Text(mode.rawValue).tag(Optional(mode))
+                }
             }.labelsHidden().frame(width: 150)
         }.padding(12).panel()
             .contextMenu {
