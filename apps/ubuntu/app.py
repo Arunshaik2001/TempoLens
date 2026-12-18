@@ -15,7 +15,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from tracker import Tracker, ROOT, SYSTEM
-from sync import SyncServer, local_address, tailscale_address, private_write
+from sync import SyncServer, local_address, tailscale_address, vpn_ipv4, private_write
 
 HERE = Path(__file__).resolve().parent
 
@@ -224,10 +224,14 @@ class TempoApp(Adw.Application):
         GLib.timeout_add_seconds(10, self.refresh)
         GLib.timeout_add_seconds(30, self.retry_sync)
         if self.settings.get("syncEnabled"):
-            try: self.server.start(self.settings.get("syncTransport", "local"))
+            try: self.start_sync_server()
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
                 self.settings["syncError"] = str(e)
                 self.settings["syncEnabled"] = self.settings.get("syncTransport") == "tailscale"
+
+    def start_sync_server(self, transport=None, tail_ip=None):
+        self.server.start(transport or self.settings.get("syncTransport", "local"), tail_ip=tail_ip,
+                          vpn_host=self.settings.get("vpnHost"), vpn_peer=self.settings.get("vpnPeer"))
 
     def retry_sync(self):
         if (self.retry_running or self.server.server or not self.settings.get("syncEnabled")
@@ -246,7 +250,7 @@ class TempoApp(Adw.Application):
                 or self.settings.get("syncTransport") != "tailscale"):
             return False
         try:
-            self.server.start("tailscale", tail_ip=address)
+            self.start_sync_server("tailscale", tail_ip=address)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
             self.settings["syncError"] = str(e)
         else:
@@ -813,11 +817,12 @@ class TempoApp(Adw.Application):
     def sync_page(self, body):
         body.append(label("Choose how your Mac connects to this Ubuntu device.", "muted"))
         transport = self.settings.get("syncTransport", "local")
-        body.append(smooth_segments(["Local Network", "Tailscale"],
-            "Tailscale" if transport == "tailscale" else "Local Network",
-            lambda choice: self.change_transport("tailscale" if choice == "Tailscale" else "local")))
+        choices = {"Local Network": "local", "Tailscale": "tailscale", "Custom VPN": "vpn"}
+        body.append(smooth_segments(list(choices),
+            next((name for name, value in choices.items() if value == transport), "Local Network"),
+            lambda choice: self.change_transport(choices[choice])))
         panel = card()
-        panel.append(label("Tailscale sync" if transport == "tailscale" else "Local network sync", "heading"))
+        panel.append(label({"tailscale": "Tailscale sync", "vpn": "Custom VPN sync"}.get(transport, "Local network sync"), "heading"))
         if transport == "tailscale":
             panel.append(label("Connect both devices to the same Tailscale network. Internet access is required on both.", "muted"))
             address = tailscale_address()
@@ -825,6 +830,19 @@ class TempoApp(Adw.Application):
             panel.append(button("Refresh Tailscale status", self.render))
             if not address:
                 panel.append(label("Install Tailscale and sign in on Ubuntu, then refresh.", "muted"))
+        elif transport == "vpn":
+            panel.append(label("Enter the VPN IPv4 addresses. Your VPN must allow connections from Mac to Ubuntu.", "muted"))
+            self.vpn_host = Gtk.Entry(text=self.settings.get("vpnHost", ""))
+            self.vpn_peer = Gtk.Entry(text=self.settings.get("vpnPeer", ""))
+            self.vpn_host.set_placeholder_text("Ubuntu VPN IPv4")
+            self.vpn_peer.set_placeholder_text("Mac VPN IPv4")
+            panel.append(label("Ubuntu VPN address", "muted"))
+            panel.append(self.vpn_host)
+            panel.append(label("Allowed Mac VPN address", "muted"))
+            panel.append(self.vpn_peer)
+            self.vpn_message = label("", "muted")
+            panel.append(button("Save VPN addresses", self.save_vpn_addresses))
+            panel.append(self.vpn_message)
         else:
             panel.append(label("Both devices must be reachable on the same local network.", "muted"))
             self.sync_host = Gtk.Entry(text=self.settings.get("host", local_address()))
@@ -840,7 +858,7 @@ class TempoApp(Adw.Application):
         line.append(toggle)
         panel.append(line)
         if self.server.server:
-            host = self.server.bind_host if transport == "tailscale" else self.settings.get("host", local_address())
+            host = self.server.bind_host if transport in ("tailscale", "vpn") else self.settings.get("host", local_address())
             code = self.server.pairing_code(host)
             def copy():
                 Gdk.Display.get_default().get_clipboard().set(code)
@@ -867,7 +885,7 @@ class TempoApp(Adw.Application):
         if self.server.server: self.server.stop()
         self.settings["syncTransport"] = transport
         if was_running:
-            try: self.server.start(transport)
+            try: self.start_sync_server(transport)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
                 self.settings["syncError"] = str(e)
             else: self.settings.pop("syncError", None)
@@ -888,7 +906,7 @@ class TempoApp(Adw.Application):
         transport = self.settings.get("syncTransport", "local")
         self.settings["syncEnabled"] = enabled
         try:
-            if enabled: self.server.start(transport)
+            if enabled: self.start_sync_server(transport)
             else: self.server.stop()
             self.settings.pop("syncError", None)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
@@ -897,6 +915,26 @@ class TempoApp(Adw.Application):
             self.settings["syncEnabled"] = enabled and transport == "tailscale"
         self.save_ui()
         GLib.idle_add(self.render)
+
+    def save_vpn_addresses(self):
+        try:
+            host = str(vpn_ipv4(self.vpn_host.get_text()))
+            peer = str(vpn_ipv4(self.vpn_peer.get_text()))
+            if host == peer: raise ValueError("Ubuntu and Mac need different VPN addresses.")
+        except ValueError as e:
+            self.vpn_message.set_text(str(e))
+            return
+        running = bool(self.server.server)
+        if running: self.server.stop()
+        self.settings["vpnHost"], self.settings["vpnPeer"] = host, peer
+        if running:
+            try: self.start_sync_server("vpn")
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                self.settings["syncEnabled"] = False
+                self.settings["syncError"] = str(e)
+            else: self.settings.pop("syncError", None)
+        self.save_ui()
+        self.render()
 
     def save_address(self):
         value = self.sync_host.get_text().strip()
