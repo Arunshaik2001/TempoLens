@@ -166,3 +166,86 @@ func exactDuration(_ value: Double) -> String {
     let minutes = (seconds % 3600) / 60
     return (hours > 0 ? "\(hours)h " : "") + (hours > 0 || minutes > 0 ? "\(minutes)m " : "") + "\(seconds % 60)s"
 }
+
+enum TempoMotion {
+    static func selection(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .timingCurve(0.22, 0.75, 0.22, 1, duration: 0.46)
+    }
+}
+
+struct SmoothSwitchStyle: ToggleStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) {
+                configuration.isOn.toggle()
+            }
+        } label: {
+            HStack(spacing: 10) {
+                configuration.label
+                Spacer(minLength: 4)
+                ZStack {
+                    Capsule()
+                        .fill(configuration.isOn ? Ink.accent : Ink.line)
+                    Capsule()
+                        .stroke(configuration.isOn ? Ink.accent.opacity(0.7) : Ink.muted.opacity(0.3), lineWidth: 1)
+                    Circle()
+                        .fill(.white)
+                        .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                        .frame(width: 18, height: 18)
+                        .offset(x: configuration.isOn ? 10 : -10)
+                }
+                .frame(width: 42, height: 24)
+                .scaleEffect(hovering && !reduceMotion ? 1.04 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: hovering)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+        }
+    }
+}
+
+struct SmoothSegments<Value: Hashable>: View {
+    let titles: [(String, Value)]
+    @Binding var selection: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var indicator
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(titles.indices, id: \.self) { index in
+                let item = titles[index]
+                Button {
+                    withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) {
+                        selection = item.1
+                    }
+                } label: {
+                    Text(item.0)
+                        .font(.system(size: 12, weight: selection == item.1 ? .semibold : .medium))
+                        .foregroundStyle(selection == item.1 ? Ink.text : Ink.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background {
+                            if selection == item.1 {
+                                RoundedRectangle(cornerRadius: 7)
+                                    .fill(Ink.accent.opacity(0.19))
+                                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Ink.accent.opacity(0.25)))
+                                    .matchedGeometryEffect(id: "selection", in: indicator)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == item.1 ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Ink.bg, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
