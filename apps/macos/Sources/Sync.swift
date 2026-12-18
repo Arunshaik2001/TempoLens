@@ -12,8 +12,14 @@ struct SyncDevice: Codable, Identifiable {
     var inventory: [InstalledApp]? = nil
 }
 enum SyncTransport: String, Codable, CaseIterable {
-    case local, tailscale
-    var title: String { self == .local ? "Local Network" : "Tailscale" }
+    case local, tailscale, vpn
+    var title: String {
+        switch self {
+        case .local: return "Local Network"
+        case .tailscale: return "Tailscale"
+        case .vpn: return "Custom VPN"
+        }
+    }
 }
 
 struct Pairing: Codable {
@@ -38,10 +44,15 @@ struct Pairing: Codable {
 
 enum PairingKeychain {
     private static func query(_ transport: SyncTransport) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "com.tempolens.sync",
-         // Keep the original account name for existing local pairings.
-         kSecAttrAccount as String: transport == .local ? "pairing" : "pairing-tailscale"]
+        let account: String
+        switch transport {
+        case .local: account = "pairing" // Preserve existing local pairings.
+        case .tailscale: account = "pairing-tailscale"
+        case .vpn: account = "pairing-vpn"
+        }
+        return [kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "com.tempolens.sync",
+                kSecAttrAccount as String: account]
     }
     static func load(_ transport: SyncTransport) -> Pairing? {
         var q = query(transport)
