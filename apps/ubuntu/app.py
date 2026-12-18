@@ -2,6 +2,7 @@
 import datetime as dt
 import hashlib
 import math
+import os
 from grouping import aggregate_rows
 import json
 from pathlib import Path
@@ -200,6 +201,10 @@ class TempoApp(Adw.Application):
         self.last_draw = 0
         self.peer_signature = ""
         self.retry_running = False
+        self.check_source = 0
+        self.refresh_source = 0
+        self.check_interval = 0
+        self.background_start = "--background" in sys.argv
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -220,22 +225,63 @@ class TempoApp(Adw.Application):
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS.encode())
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        GLib.timeout_add_seconds(2, self.tracker.tick)
-        GLib.timeout_add_seconds(10, self.refresh)
-        GLib.timeout_add_seconds(30, self.retry_sync)
+        self.tracker.install_watchers()
+        self.tracker.tick()
+        self.schedule_checks()
+        GLib.timeout_add_seconds(60, self.retry_sync)
         if self.settings.get("syncEnabled"):
-            try: self.start_sync_server()
-            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
-                self.settings["syncError"] = str(e)
-                self.settings["syncEnabled"] = self.settings.get("syncTransport") == "tailscale"
+            if self.settings.get("syncTransport") == "tailscale":
+                self.retry_sync()
+            else:
+                try: self.start_sync_server()
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                    self.settings["syncError"] = str(e)
+
+    def schedule_checks(self):
+        interval = 2 if not self.tracker.events else (15 if self.tracker.on_battery() else 5)
+        if self.check_source and interval == self.check_interval: return
+        if self.check_source: GLib.source_remove(self.check_source)
+        self.check_interval = interval
+        self.check_source = GLib.timeout_add_seconds(interval, self.periodic_check)
+
+    def periodic_check(self):
+        self.check_source = 0
+        self.tracker.tick()
+        self.schedule_checks()
+        return GLib.SOURCE_REMOVE
+
+    def autostart_file(self):
+        config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+        return config / "autostart/tempolens.desktop"
+
+    def set_autostart(self, enabled):
+        path = self.autostart_file()
+        if not enabled:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        value = str(HERE / "app.py")
+        for char in (chr(92), chr(34), chr(96), chr(36)):
+            value = value.replace(char, chr(92) + char)
+        path.write_text('[Desktop Entry]\nType=Application\nName=TempoLens\n'
+                        'Comment=Start activity tracking after login\n'
+                        'Exec=/usr/bin/python3 "' + value + '" --background\n'
+                        'Terminal=false\nX-GNOME-Autostart-enabled=true\n')
 
     def start_sync_server(self, transport=None, tail_ip=None):
         self.server.start(transport or self.settings.get("syncTransport", "local"), tail_ip=tail_ip,
                           vpn_host=self.settings.get("vpnHost"), vpn_peer=self.settings.get("vpnPeer"))
 
     def retry_sync(self):
-        if (self.retry_running or self.server.server or not self.settings.get("syncEnabled")
-                or self.settings.get("syncTransport") != "tailscale"):
+        if self.retry_running or self.server.server or not self.settings.get("syncEnabled"):
+            return True
+        if self.settings.get("syncTransport") != "tailscale":
+            try: self.start_sync_server()
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                self.settings["syncError"] = str(e)
+            else:
+                self.settings.pop("syncError", None)
+                self.save_ui()
             return True
         self.retry_running = True
         def discover():
@@ -261,6 +307,9 @@ class TempoApp(Adw.Application):
         return False
 
     def do_activate(self):
+        if self.background_start:
+            self.background_start = False
+            return
         if not self.window:
             self.window = Adw.ApplicationWindow(application=self, title="TempoLens")
             self.window.set_default_size(1060, 740)
@@ -305,6 +354,8 @@ class TempoApp(Adw.Application):
             self.scroll.get_hadjustment().connect("notify::page-size", self.resize_lists)
             self.render()
         self.window.present()
+        if not self.refresh_source:
+            self.refresh_source = GLib.timeout_add_seconds(15, self.refresh)
 
     def setup_overlay(self):
         self.overlay = Gtk.Overlay(hexpand=True, vexpand=True)
@@ -392,6 +443,9 @@ class TempoApp(Adw.Application):
     def hide_window(self, *_):
         self.tracker.save()
         self.window.hide()
+        if self.refresh_source:
+            GLib.source_remove(self.refresh_source)
+            self.refresh_source = 0
         return True
 
     def theme_changed(self, *_):
@@ -958,6 +1012,7 @@ class TempoApp(Adw.Application):
         pause = SmoothSwitch(active=self.tracker.state["paused"])
         pause.set_tooltip_text("Pause tracking")
         def paused(w, _):
+            self.tracker.tick()
             self.tracker.state["paused"] = w.get_active()
             self.tracker.save()
         pause.connect("notify::active", paused)
@@ -973,7 +1028,25 @@ class TempoApp(Adw.Application):
         idle_choice.connect("notify::selected", change_idle)
         panel.append(label("Mark idle after", "muted"))
         panel.append(idle_choice)
+        login = box(False)
+        login.append(expand(label("Start TempoLens at login")))
+        login_switch = SmoothSwitch(active=self.autostart_file().exists())
+        login_switch.set_tooltip_text("Start tracking after login")
+        def change_login(widget, _):
+            try:
+                self.set_autostart(widget.get_active())
+            except OSError as error:
+                widget.set_active(self.autostart_file().exists())
+                self.settings["loginError"] = str(error)
+        login_switch.connect("notify::active", change_login)
+        login.append(login_switch)
+        panel.append(login)
+        if self.settings.get("loginError"): panel.append(label(self.settings["loginError"], "muted"))
         panel.append(label("Tracking continues when you close the window.", "muted"))
+        panel.append(label("Power efficiency", "heading"))
+        panel.append(label(("On battery" if self.tracker.on_battery() else "External power")
+            + " · App changes arrive through the GNOME bridge. Routine checks run every 15 seconds on battery and 5 seconds on power.",
+            "muted"))
         body.append(panel)
         status = card()
         status.append(label("GNOME activity bridge", "heading"))
@@ -984,10 +1057,12 @@ class TempoApp(Adw.Application):
         body.append(status)
 
     def toggle_pause(self):
+        self.tracker.tick()
         self.tracker.state["paused"] = not self.tracker.state["paused"]
         self.tracker.save()
 
     def stop(self):
+        self.tracker.tick()
         self.tracker.save()
         self.server.stop()
         self.release()
@@ -995,4 +1070,4 @@ class TempoApp(Adw.Application):
 
 if __name__ == "__main__":
     app = TempoApp()
-    sys.exit(app.run(sys.argv))
+    sys.exit(app.run([arg for arg in sys.argv if arg != "--background"]))
