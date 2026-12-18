@@ -56,8 +56,11 @@ final class IconStore {
               let image = NSImage(data: data), image.isValid else { return }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: location(domain), options: .atomic)
-            cache.setObject(image, forKey: domain as NSString)
+            let destination = location(domain)
+            if (try? Data(contentsOf: destination)) != data {
+                try data.write(to: destination, options: .atomic)
+                cache.setObject(image, forKey: domain as NSString)
+            }
         } catch {}
     }
     private var captured = Set<String>()
@@ -85,7 +88,7 @@ final class IconStore {
         let apps = Set(buckets.values.filter { $0.kind == "app" }.map { $0.id })
         for id in apps { capture(id) }
         let sites = Set(buckets.values.filter { $0.kind == "site" }.map { $0.id })
-        for domain in apps.sorted().map({ "app:" + $0 }) + sites.sorted() {
+        for domain in sites.sorted() + apps.sorted().map({ "app:" + $0 }) {
             if result.count >= 300 { break }
             if let data = try? Data(contentsOf: location(domain)), data.count <= 16384 {
                 result[domain] = data.base64EncodedString()
