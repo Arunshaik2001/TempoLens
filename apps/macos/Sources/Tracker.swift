@@ -17,7 +17,7 @@ enum TrackingMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-struct Bucket: Codable {
+struct Bucket: Codable, Equatable {
     var day: String
     var hour: Int
     var kind: String
@@ -88,6 +88,10 @@ final class Tracker: ObservableObject {
     @Published var syncTransport = SyncTransport(rawValue: UserDefaults.standard.string(forKey: "syncTransport") ?? "") ?? .local
     var syncInFlight = false
     var syncGeneration = 0
+    var deltaState: DeltaState?
+    var deltaFingerprint: String?
+    var legacySync = false
+    var legacyRetryAfter = Date.distantPast
     let root: URL
     private var last = Date()
     @Published private(set) var onBattery = false
