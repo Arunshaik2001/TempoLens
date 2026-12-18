@@ -95,17 +95,36 @@ final class IconStore {
 }
 struct ItemIcon: View {
     let row: ActivityRow
+
+    private var resolvedIcon: NSImage? {
+        // A merged row can contain several platform identifiers. Try every
+        // received icon before falling back to a letter.
+        let keys = Array(Set(row.keys)).sorted()
+        if row.kind == "app" {
+            for key in keys where key.hasPrefix("app:") {
+                let id = String(key.dropFirst(4))
+                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                    return NSWorkspace.shared.icon(forFile: url.path)
+                }
+            }
+            for key in keys {
+                if let icon = IconStore.shared.image(key) { return icon }
+            }
+        } else {
+            for key in keys where key.hasPrefix("site:") {
+                if let icon = IconStore.shared.image(String(key.dropFirst(5))) { return icon }
+            }
+        }
+        return nil
+    }
+
     var body: some View {
         Group {
-            if row.kind == "app", let id = row.iconKey.split(separator: ":", maxSplits: 1).last,
-               let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: String(id)) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().scaledToFit()
-            } else if row.kind == "app", let icon = IconStore.shared.image(row.iconKey) {
+            if let icon = resolvedIcon {
                 Image(nsImage: icon).resizable().scaledToFit()
-            } else if row.kind == "site", let icon = IconStore.shared.image(String(row.iconKey.dropFirst(5))) {
-                Image(nsImage: icon).resizable().scaledToFit()
-                    .padding(4)
-                    .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+                    .padding(row.kind == "site" ? 4 : 0)
+                    .background(row.kind == "site" ? Color.white.opacity(0.09) : .clear,
+                                in: RoundedRectangle(cornerRadius: 9))
             } else {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10).fill((row.kind == "site" ? Ink.accent : Ink.blue).opacity(0.15))

@@ -264,7 +264,8 @@ final class Tracker: ObservableObject {
             }
         }
         let aliases = ["brave browser":"brave", "brave web browser":"brave", "google chrome":"chrome",
-                       "firefox web browser":"firefox", "visual studio code":"vscode"]
+                       "firefox web browser":"firefox", "visual studio code":"vscode",
+                       "chatgpt desktop":"chatgpt"]
         var result: [String: ActivityRow] = [:]
         var owners: [String: [String: String]] = [:]
         for (device, platform, buckets) in sources {
