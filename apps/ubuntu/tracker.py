@@ -47,6 +47,9 @@ class Tracker:
         self.idle = False
         self.ticks = 0
         self.icon_attempts = set()
+        self.inventory = []
+        self.icon_queue = []
+        self.refresh_inventory()
         for bucket in self.state["buckets"].values():
             if bucket["kind"] == "app" and bucket["name"] == "local.tempolens.Desktop":
                 self.cache_app_icon(bucket["id"], bucket["name"])
@@ -58,6 +61,16 @@ class Tracker:
     def save(self):
         with self.lock:
             private_write(self.file, self.state)
+
+    def refresh_inventory(self):
+        apps = {}
+        for app in Gio.AppInfo.get_all():
+            ident = app.get_id()
+            if not ident or not ident.endswith(".desktop") or not app.should_show(): continue
+            apps[ident] = {"id": ident, "name": app.get_display_name() or app.get_name(),
+                           "system": ident in SYSTEM}
+        self.inventory = sorted(apps.values(), key=lambda a: a["name"].casefold())
+        self.icon_queue = [a["id"] for a in self.inventory if a["id"] not in self.icon_attempts]
 
     def cache_app_icon(self, ident, name=""):
         if ident in self.icon_attempts: return
@@ -85,11 +98,12 @@ class Tracker:
     def snapshot(self, include_icons=False):
         with self.lock:
             result = {"id": self.id, "name": socket.gethostname(), "platform": "Ubuntu",
-                      "buckets": json.loads(json.dumps(self.state["buckets"]))}
+                      "buckets": json.loads(json.dumps(self.state["buckets"])), "inventory": list(self.inventory)}
         if include_icons:
             icons = {}
             domains = {b["id"] if b["kind"] == "site" else "app:" + b["id"]
                        for b in result["buckets"].values() if b["kind"] in ("site", "app")}
+            domains.update("app:" + app["id"] for app in result["inventory"])
             for domain in sorted(domains, key=lambda d: (not d.startswith("app:"), d))[:300]:
                 path = ROOT / "Icons" / (hashlib.sha256(domain.lower().encode()).hexdigest() + ".png")
                 if path.exists() and path.stat().st_size <= 16384:
@@ -137,6 +151,9 @@ class Tracker:
         start_wall = self.last_wall
         self.last, self.last_wall = now, wall
         self.ticks += 1
+        if self.ticks % 30 == 0: self.refresh_inventory()
+        for _ in range(min(5, len(self.icon_queue))):
+            self.cache_app_icon(self.icon_queue.pop(0))
         try:
             info = json.loads(self.call("org.gnome.Shell", "/local/tempolens/Activity",
                                         "local.tempolens.Activity", "GetActivity"))
