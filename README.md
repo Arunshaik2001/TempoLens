@@ -1,0 +1,51 @@
+# TempoLens
+
+TempoLens records foreground and background activity on Ubuntu GNOME and macOS. The optional Brave and Chrome extension reports website domains. A paired Mac can sync with the Ubuntu dashboard over a trusted local network.
+
+## Start on another computer
+
+```sh
+git clone https://github.com/Arunshaik2001/TempoLens.git
+cd TempoLens
+git switch -c fix/short-description
+```
+
+For an existing clean checkout, run `git switch main` and `git pull --ff-only` before starting your branch. Commit on the branch and open a pull request against main.
+
+| Directory | Purpose |
+| --- | --- |
+| [apps/macos](apps/macos) | SwiftUI dashboard, tracker, sync client and native messaging host |
+| [apps/ubuntu](apps/ubuntu) | GTK dashboard, GNOME bridge, Python host and sync server |
+| [shared/browser-extension](shared/browser-extension) | One Manifest V3 extension used by both builds |
+| [tests](tests) | Synthetic activity and native messaging checks |
+| [docs](docs/development.md) | Device integration, debugging and open work |
+
+### Ubuntu
+
+Follow the [Ubuntu setup guide](apps/ubuntu/README.md). Run the installer from a full checkout so it can copy the shared extension. Run the browser repair script after installation for Snap Brave. Never commit your live profile or pairing data.
+
+### macOS
+
+Use macOS 14 or later with Xcode Command Line Tools. From the repository root run the following commands for a development build.
+
+```sh
+./apps/macos/scripts/build.sh
+open apps/macos/build/TempoLens.app
+```
+
+Stop the old tracker first. For a local installation run `bash "apps/macos/Update TempoLens.command"`. This builds and ad hoc signs the app and backs up the previous copy when present. Select the extension folder from the Browsers page and load it unpacked. The Mac build needs verification on macOS.
+
+### Sync and reports
+
+Enable Device sync on Ubuntu and pair the Mac privately. Choose All devices and toggle **Merge matching apps and websites**. Matching uses app display names with common aliases, or hostnames ignoring case and the www prefix. Other subdomains stay separate. Times are additive even when devices overlap. Website time is already included in browser time.
+
+### Checks
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 -m compileall -q apps/ubuntu
+node --check shared/browser-extension/worker.js
+node --check shared/browser-extension/popup.js
+```
+
+Use synthetic examples for debugging and issue reports. Remove browser domains, pairing codes, machine identifiers and private paths from logs.
