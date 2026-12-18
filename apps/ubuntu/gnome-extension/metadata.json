@@ -3,5 +3,5 @@
   "name": "TempoLens Activity Bridge",
   "description": "Shares focused and running application IDs with the local TempoLens tracker.",
   "shell-version": ["46", "47", "48", "49", "50"],
-  "version": 2
+  "version": 3
 }
