@@ -16,7 +16,7 @@ If the GNOME bridge cannot be enabled immediately, log out and back in, then run
 
     gnome-extensions enable activity@tempolens.local
 
-Launch TempoLens from the application menu. In Settings, the GNOME activity bridge should show Connected. Tracking continues when you close the dashboard. The GNOME top panel shows a system monitor icon with Open Dashboard, Pause / Resume Tracking and Stop Tracker. Stop Tracker exits the app and hides the icon. After updating the GNOME bridge, log out and back in to load the new panel indicator. Start the app again after logging in.
+Launch TempoLens from the application menu. In Settings, enable **Start TempoLens at login** to start tracking in the background after your next desktop login. This option is off until enabled. In Settings, the GNOME activity bridge should show Connected. Tracking continues when you close the dashboard. The GNOME top panel shows a system monitor icon with Open Dashboard, Pause / Resume Tracking and Stop Tracker. Stop Tracker exits the app and hides the icon. After updating the GNOME bridge, log out and back in to load the new panel indicator. Start the app again after logging in.
 
 ## Browser extension
 
@@ -56,13 +56,13 @@ Custom VPN binds to the entered Ubuntu address and accepts only the specified Ma
 
 The pairing code contains a secret. Transfer it privately. Sync uses TLS with a pinned certificate fingerprint and a random bearer token. Reset pairing code on Ubuntu to revoke codes for all modes, then pair again. Forget removes a stored device snapshot; a still paired Mac uploads it again on its next sync.
 
-The Mac syncs immediately and approximately every 30 seconds while both apps are running. It retains the last received snapshot when offline and retries when reachable. Activity remains on your devices. Data includes app identifiers, website domains, hourly foreground and background totals, and cached icons. Browser URLs and page titles are not included. Mac pairing credentials are stored in Keychain. Ubuntu data is stored under ~/.local/share/tempolens.
+The paired Mac syncs on startup and approximately every 60 seconds on power or 120 seconds on battery while both trackers are running. It retains the last received snapshot when offline and retries when reachable. Enable Start TempoLens at login on both devices for automatic recovery after a restart and login. Ubuntu must have its sync server enabled. VPN connections and the network must be available. Activity remains on your devices. Data includes app identifiers, website domains, hourly foreground and background totals, and cached icons. Browser URLs and page titles are not included. Mac pairing credentials are stored in Keychain. Ubuntu data is stored under ~/.local/share/tempolens.
 
 ## Timing and limitations
 
 Foreground time stops after the idle threshold. Background time includes running apps and open website domains while the session is awake and unlocked. Time can overlap across devices and background items. Combined foreground totals represent the sum of device time. Website time is already included in browser app time. Each device uses its local calendar and hour.
 
-The GNOME bridge exposes application IDs and focus, and the tracker samples every two seconds. Some apps without GNOME windows may not appear in the running app list. If the bridge is unavailable, app tracking pauses. Browser tab state updates on browser events and a roughly one minute heartbeat. Browser and Ubuntu integration still need validation on an Ubuntu desktop.
+The GNOME bridge reports application and focus changes as events. Routine reconciliation runs every 5 seconds on external power and 15 seconds on battery. Older bridges fall back to 2-second checks until the updated extension is loaded. Inbox changes trigger checks immediately. History is saved every 30 seconds on power or 60 seconds on battery when changed. The hidden dashboard does not refresh. Some apps without GNOME windows may not appear in the running app list. If the bridge is unavailable, app tracking pauses. Browser tab state updates on browser events and a roughly one minute heartbeat. Browser and Ubuntu integration still need validation on an Ubuntu desktop.
 
 ## Appearance and motion
 
