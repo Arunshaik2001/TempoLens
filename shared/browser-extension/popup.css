@@ -5,3 +5,19 @@
 section,.stats{border:1px solid #303342;background:#1d202c;border-radius:14px;margin-top:14px;padding:14px}.eyebrow{font-size:10px;letter-spacing:1.2px;color:#a3a7bd;font-weight:700}.current{font-size:16px;font-weight:600;margin-top:7px;overflow-wrap:anywhere}
 .stats{display:flex;padding:0}.stats div{flex:1;padding:13px 14px}.stats div+div{border-left:1px solid #303342}.stats strong,.stats small{display:block}.stats strong{font-size:21px;color:#c0b3ff}.stats small,.hint{color:#a4a7b9;font-size:11px;margin-top:3px}
 .row,.browser{display:flex;align-items:center;justify-content:space-between;margin-top:16px}input{accent-color:#a995ff}select,button{border:1px solid #3a3d50;border-radius:8px;background:#252937;color:inherit;padding:7px 10px}button{width:100%;margin-top:16px;background:#a995ff;color:#171326;font-weight:650;border:0;padding:10px;cursor:pointer}.hint{text-align:center;margin-top:10px}
+
+:root { --motion: 460ms cubic-bezier(.22,.75,.22,1); }
+button, select, input { transition: background-color var(--motion), color var(--motion), transform var(--motion), box-shadow var(--motion); }
+button:hover { transform: translateY(-1px); box-shadow: 0 4px 12px #0003; }
+button:active { transform: translateY(0); }
+button.secondary { background: #29283c; color: #d6ceff; border: 1px solid #494361; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0ms !important; } }
+
+input[type="checkbox"] { appearance: none; width: 40px; height: 23px; border-radius: 20px;
+  background: #454859; border: 1px solid #55586a; position: relative; cursor: pointer; }
+input[type="checkbox"]::after { content: ""; position: absolute; width: 17px; height: 17px;
+  top: 2px; left: 2px; border-radius: 50%; background: white; transform: translateX(0);
+  transition: transform var(--motion); box-shadow: 0 1px 3px #0004; }
+input[type="checkbox"]:checked { background: #a995ff; border-color: #a995ff; }
+input[type="checkbox"]:checked::after { transform: translateX(17px); }
+@media (prefers-reduced-motion: reduce) { input[type="checkbox"]::after { transition: none; } }
