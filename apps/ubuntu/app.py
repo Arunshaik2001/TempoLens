@@ -81,6 +81,7 @@ class TempoApp(Adw.Application):
         self.window = None
         self.page = "Today"
         self.scope = "all"
+        self.expanded_devices = {"local"}
         self.kind = "app"
         self.search = ""
         self.theme = "System"
@@ -214,11 +215,18 @@ class TempoApp(Adw.Application):
         peers = self.server.peers
         return {"local": self.tracker.snapshot(), **peers}
 
-    def buckets(self):
+    def buckets(self, include_installed=False):
         devices = self.devices()
-        return [dict(b, _device=k, _label=(d["platform"] if len(devices)>1 and self.scope=="all" else ""))
-                for k,d in devices.items() if self.scope in ("all", k)
-                for b in d["buckets"].values()]
+        result = []
+        for key, device in devices.items():
+            if self.scope not in ("all", key): continue
+            label_name = device["platform"] if len(devices) > 1 and self.scope == "all" else ""
+            result.extend(dict(b, _device=key, _label=label_name) for b in device["buckets"].values())
+            if include_installed:
+                for app in device.get("inventory", []):
+                    result.append(dict(app, day="", hour=0, kind="app", foreground=0, background=0,
+                                       _device=key, _label=label_name))
+        return result
 
     def device_controls(self, body):
         devices = self.devices()
@@ -392,11 +400,31 @@ class TempoApp(Adw.Application):
                 nxt = child.get_next_sibling()
                 listbox.remove(child)
                 child = nxt
-            for row in self.aggregate(self.buckets(), self.kind):
-                if row["system"] and self.tracker.state["hideSystem"]: continue
-                if self.search.lower() not in row["name"].lower(): continue
-                listbox.append(self.row(row, True))
-                listbox.append(Gtk.Separator())
+            buckets = self.buckets(include_installed=self.kind == "app")
+            def matching(items):
+                return [r for r in self.aggregate(items, self.kind)
+                        if not (r["system"] and self.tracker.state["hideSystem"])
+                        and self.search.lower() in r["name"].lower()]
+            if self.scope == "all" and not self.settings.get("mergeDevices", True) and len(self.devices()) > 1:
+                for ident, device in self.devices().items():
+                    rows = matching([dict(b, _label="") for b in buckets if b["_device"] == ident])
+                    if not rows: continue
+                    section = Gtk.Expander(label="This Ubuntu PC" if ident == "local" else device["name"] + " · " + device["platform"])
+                    section.set_expanded(bool(self.search) or ident in self.expanded_devices)
+                    def expanded(w, _, key=ident):
+                        if w.get_expanded(): self.expanded_devices.add(key)
+                        else: self.expanded_devices.discard(key)
+                    section.connect("notify::expanded", expanded)
+                    content = box(True, 10)
+                    for row in rows:
+                        content.append(self.row(row, True))
+                        content.append(Gtk.Separator())
+                    section.set_child(content)
+                    listbox.append(section)
+            else:
+                for row in matching(buckets):
+                    listbox.append(self.row(row, True))
+                    listbox.append(Gtk.Separator())
         def changed(w):
             self.search = w.get_text()
             fill()
