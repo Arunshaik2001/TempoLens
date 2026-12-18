@@ -154,15 +154,11 @@ extension Tracker {
     func syncNow() {
         guard let pairing = pairing, !syncInFlight else { return }
         syncInFlight = true
+        markSyncAttempt()
         syncStatus = "Syncing…"
         let generation = syncGeneration
-        var iconBuckets = state.buckets
-        for app in installedApps {
-            iconBuckets["inventory|" + app.id] = Bucket(day: "", hour: 0, kind: "app", id: app.id,
-                                                        name: app.name, system: app.system)
-        }
         let device = SyncDevice(id: deviceID, name: Host.current().localizedName ?? "Mac",
-                                platform: "Mac", buckets: state.buckets, icons: IconStore.shared.export(iconBuckets),
+                                platform: "Mac", buckets: state.buckets, icons: IconStore.shared.export(state.buckets, inventory: installedApps),
                                 inventory: installedApps)
         SyncClient().send(device, pairing: pairing) { [weak self] result in
             DispatchQueue.main.async {
