@@ -104,12 +104,12 @@ final class IconStore {
         encodedCache[key] = encoded
         return encoded
     }
-    func export(_ buckets: [String: Bucket], inventory: [InstalledApp]) -> [String: String] {
+    func export(_ buckets: [String: Bucket], inventory: [InstalledApp], limit: Int? = nil) -> [String: String] {
         var result: [String: String] = [:]
         let apps = Set(buckets.values.filter { $0.kind == "app" }.map { $0.id } + inventory.map { $0.id })
         let sites = Set(buckets.values.filter { $0.kind == "site" }.map { $0.id })
         for domain in sites.sorted() + apps.sorted().map({ "app:" + $0 }) {
-            if result.count >= 300 { break }
+            if let limit = limit, result.count >= limit { break }
             if domain.hasPrefix("app:") && encodedIcon(domain) == nil {
                 capture(String(domain.dropFirst(4)))
             }
