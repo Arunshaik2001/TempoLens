@@ -11,11 +11,18 @@ struct SyncDevice: Codable, Identifiable {
     var icons: [String: String]? = nil
     var inventory: [InstalledApp]? = nil
 }
+enum SyncTransport: String, Codable, CaseIterable {
+    case local, tailscale
+    var title: String { self == .local ? "Local Network" : "Tailscale" }
+}
+
 struct Pairing: Codable {
     var host: String
     var port: Int
     var fingerprint: String
     var token: String
+    var transport: SyncTransport? = nil
+    var resolvedTransport: SyncTransport { transport ?? .local }
     static func parse(_ code: String) -> Pairing? {
         guard code.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("tl1.") else { return nil }
         var b64 = String(code.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst(4))
@@ -30,26 +37,33 @@ struct Pairing: Codable {
 }
 
 enum PairingKeychain {
-    static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "com.tempolens.sync", kSecAttrAccount as String: "pairing"]
-    static func load() -> Pairing? {
-        var q = query
+    private static func query(_ transport: SyncTransport) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.tempolens.sync",
+         // Keep the original account name for existing local pairings.
+         kSecAttrAccount as String: transport == .local ? "pairing" : "pairing-tailscale"]
+    }
+    static func load(_ transport: SyncTransport) -> Pairing? {
+        var q = query(transport)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(Pairing.self, from: data)
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data,
+              let pairing = try? JSONDecoder().decode(Pairing.self, from: data),
+              pairing.resolvedTransport == transport else { return nil }
+        return pairing
     }
-    static func save(_ pairing: Pairing) -> Bool {
+    static func save(_ pairing: Pairing, for transport: SyncTransport) -> Bool {
         guard let data = try? JSONEncoder().encode(pairing) else { return false }
+        let q = query(transport)
         let update = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        let status = SecItemUpdate(q as CFDictionary, update as CFDictionary)
         if status == errSecSuccess { return true }
-        var q = query
-        q[kSecValueData as String] = data
-        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+        var item = q
+        item[kSecValueData as String] = data
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
-    static func delete() { SecItemDelete(query as CFDictionary) }
+    static func delete(_ transport: SyncTransport) { SecItemDelete(query(transport) as CFDictionary) }
 }
 
 final class PinnedSession: NSObject, URLSessionDelegate {
@@ -103,22 +117,39 @@ final class SyncClient {
 }
 
 extension Tracker {
-    func pair(_ code: String) {
-        guard let pairing = Pairing.parse(code) else { syncStatus = "Invalid pairing code."; return }
-        guard PairingKeychain.save(pairing) else { syncStatus = "Could not save pairing to Keychain."; return }
+    func selectTransport(_ transport: SyncTransport) {
+        guard transport != syncTransport else { return }
+        syncGeneration += 1
+        syncTransport = transport
+        UserDefaults.standard.set(transport.rawValue, forKey: "syncTransport")
+        pairing = PairingKeychain.load(transport)
+        syncStatus = pairing == nil ? "Not paired" : "Waiting to sync"
+        if pairing != nil { syncNow() }
+    }
+    @discardableResult
+    func pair(_ code: String) -> Bool {
+        guard let pairing = Pairing.parse(code) else { syncStatus = "Invalid pairing code."; return false }
+        guard pairing.resolvedTransport == syncTransport else {
+            syncStatus = "This code belongs to " + pairing.resolvedTransport.title + ". Select that mode first."
+            return false
+        }
+        guard PairingKeychain.save(pairing, for: syncTransport) else { syncStatus = "Could not save pairing to Keychain."; return false }
         self.pairing = pairing
         reportDevice = "all"
         syncGeneration += 1
         syncNow()
+        return true
     }
     func unpair() {
-        PairingKeychain.delete()
+        PairingKeychain.delete(syncTransport)
         pairing = nil
         syncGeneration += 1
-        remoteDevices = [:]
-        reportDevice = "local"
         syncStatus = "Not paired"
-        try? FileManager.default.removeItem(at: root.appendingPathComponent("remote.json"))
+        if !SyncTransport.allCases.contains(where: { PairingKeychain.load($0) != nil }) {
+            remoteDevices = [:]
+            reportDevice = "local"
+            try? FileManager.default.removeItem(at: root.appendingPathComponent("remote.json"))
+        }
     }
     func syncNow() {
         guard let pairing = pairing, !syncInFlight else { return }
@@ -137,7 +168,10 @@ extension Tracker {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.syncInFlight = false
-                guard self.syncGeneration == generation else { return }
+                guard self.syncGeneration == generation else {
+                    if self.pairing != nil { self.syncNow() }
+                    return
+                }
                 switch result {
                 case .success(let devices):
                     for device in devices {
@@ -162,9 +196,9 @@ extension Tracker {
     func initializeSync() {
         if let data = try? Data(contentsOf: root.appendingPathComponent("remote.json")),
            let devices = try? JSONDecoder().decode([String: SyncDevice].self, from: data) { remoteDevices = devices }
-        pairing = PairingKeychain.load()
+        pairing = PairingKeychain.load(syncTransport)
         syncStatus = pairing == nil ? "Not paired" : "Waiting to sync"
-        if pairing == nil { reportDevice = "local" }
+        if pairing == nil && remoteDevices.isEmpty { reportDevice = "local" }
         if pairing != nil { syncNow() }
     }
     var deviceID: String {
