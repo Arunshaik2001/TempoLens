@@ -3,10 +3,11 @@ import AppKit
 import ServiceManagement
 
 enum SectionPage: String, CaseIterable, Identifiable {
-    case today = "Today", history = "History", apps = "Applications", browsers = "Browsers", settings = "Settings"
+    case today = "Today", weekly = "Weekly insights", history = "History", apps = "Applications", browsers = "Browsers", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
         switch self {
+        case .weekly: return "calendar.badge.clock"
         case .today: return "square.grid.2x2"
         case .history: return "clock.arrow.circlepath"
         case .apps: return "square.stack.3d.up"
@@ -19,6 +20,8 @@ struct Shell: View {
     @EnvironmentObject var tracker: Tracker
     @State private var page: SectionPage = .today
     @State private var date = Date()
+    @State private var weekDate = Date().addingTimeInterval(-7 * 86400)
+    @AppStorage("weeklyEnabled") private var weeklyEnabled = false
     @AppStorage("appearance") private var appearance = "System"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var colorScheme: ColorScheme? {
@@ -38,6 +41,7 @@ struct Shell: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     switch page {
+                    case .weekly: weeklyReport
                     case .today, .history: report
                     case .apps: applications
                     case .browsers: browserPage
@@ -52,6 +56,16 @@ struct Shell: View {
         .frame(minWidth: 930, minHeight: 650)
         .foregroundStyle(Ink.text).preferredColorScheme(colorScheme)
         .background(Ink.bg)
+        .onReceive(WeeklyRoute.shared.$weekKey.compactMap { $0 }) { key in
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd"
+            if let date = formatter.date(from: key) { weekDate = date; page = .weekly }
+            WeeklyRoute.shared.weekKey = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .weeklySettingsChanged)) { _ in
+            weeklyEnabled = UserDefaults.standard.bool(forKey: "weeklyEnabled")
+        }
     }
     var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -102,6 +116,74 @@ struct Shell: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 32, weight: .bold, design: .rounded)).tracking(-1.1)
             Text(subtitle).font(.system(size: 14)).foregroundStyle(Ink.muted)
+        }
+    }
+    var weeklyReport: some View {
+        let week = WeekRange(containing: weekDate)
+        let current = WeekSummary.aggregate(tracker.reportBuckets, week: week, overrides: tracker.state.systemOverrides)
+        let prior = WeekSummary.aggregate(tracker.reportBuckets, week: week.previous, overrides: tracker.state.systemOverrides)
+        return VStack(alignment: .leading, spacing: 20) {
+            heading("Weekly insights", "Foreground activity by week.")
+            HStack {
+                Button("Previous") { weekDate = week.previous.start }
+                Text(week.title).font(.headline)
+                Button("Next") { weekDate = week.end }
+                    .disabled(week.end >= WeekRange(containing: Date()).end)
+            }
+            if !tracker.remoteDevices.isEmpty {
+                Picker("Devices", selection: $tracker.reportDevice) {
+                    Text("All devices").tag("all")
+                    Text("This Mac").tag("local")
+                    ForEach(tracker.remoteDevices.values.sorted { $0.name < $1.name }) { device in
+                        Text(device.name + " · " + device.platform).tag(device.id)
+                    }
+                }.pickerStyle(.menu).frame(maxWidth: 280)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Foreground time", systemImage: "clock")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.accent)
+                Text(WeeklyDelivery.duration(current.total))
+                    .font(.system(size: 38, weight: .bold, design: .rounded)).monospacedDigit()
+                if prior.hasData {
+                    Text("Prior week: " + WeeklyDelivery.duration(prior.total) + " · " +
+                         (current.total >= prior.total ? "+" : "−") +
+                         WeeklyDelivery.duration(abs(current.total - prior.total)))
+                } else { Text("No prior week data available.") }
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
+            rankingPair(weeklyRows(current.apps, kind: "app"), weeklyRows(current.sites, kind: "site"))
+            Text("Website time is included in browser time. Totals sum devices in the selected scope. Background time is excluded. Visit counts are unavailable in hourly history. Offline devices may have incomplete data.")
+                .font(.system(size: 13)).foregroundStyle(Ink.muted)
+        }
+    }
+    func weeklyRows(_ ranks: [WeekRank], kind: String) -> [ActivityRow] {
+        ranks.map { rank in
+            var row = ActivityRow(id: kind + ":" + rank.id, name: rank.name, kind: kind,
+                system: false, foreground: rank.seconds, background: 0, mode: .foreground,
+                keys: [kind + ":" + rank.id], deviceID: "local")
+            row.summed = rank.seconds
+            return row
+        }
+    }
+    @State private var expandedLists: Set<String> = []
+    @ViewBuilder func limitedList<T: Identifiable, Content: View>(
+        _ items: [T], key: String, @ViewBuilder content: @escaping (T) -> Content
+    ) -> some View {
+        let expanded = expandedLists.contains(key)
+        ForEach(Array((expanded ? items : Array(items.prefix(10)))), content: content)
+            .transition(.opacity)
+        if items.count > 10 {
+            Button {
+                withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) {
+                    if expanded { expandedLists.remove(key) } else { expandedLists.insert(key) }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(expanded ? "Show less" : "Show more · \(items.count)")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.accent)
+                .frame(maxWidth: .infinity).padding(.vertical, 9)
+                .background(Ink.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+            }.buttonStyle(.plain)
         }
     }
     var report: some View {
@@ -215,7 +297,7 @@ struct Shell: View {
                         .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 }.frame(maxWidth: .infinity, minHeight: 135, alignment: .leading)
             } else {
-                ForEach(rows) { row in
+                limitedList(rows, key: page.rawValue + ":" + title) { row in
                     VStack(spacing: 7) {
                         HStack(spacing: 10) {
                             ItemIcon(row: row)
@@ -317,7 +399,7 @@ struct Shell: View {
                             set: { if $0 { expandedDevices.insert(device) } else { expandedDevices.remove(device) } }
                         ))) {
                             VStack(spacing: 8) {
-                                ForEach(rows) { activityItem($0) }
+                                limitedList(rows, key: "applications:" + itemKind + ":" + device) { activityItem($0) }
                             }.padding(.top, 10)
                         } label: {
                             HStack(spacing: 10) {
@@ -331,7 +413,7 @@ struct Shell: View {
                     }
                 }
             } else {
-                ForEach(filtered) { activityItem($0) }
+                limitedList(filtered, key: "applications:" + itemKind + ":all") { activityItem($0) }
             }
         }
     }
@@ -461,6 +543,8 @@ struct Shell: View {
         VStack(alignment: .leading, spacing: 18) {
             heading("Settings", "Control tracking and local data.")
             syncSettings
+            Toggle("Weekly insight notifications", isOn: Binding(get: { weeklyEnabled }, set: { tracker.setWeeklyNotifications($0) }))
+                .padding(20).panel()
             VStack(alignment: .leading, spacing: 12) {
                 Text("Appearance").font(.system(size: 16, weight: .semibold))
                 SmoothSegments(titles: [("System", "System"), ("Light", "Light"), ("Dark", "Dark")], selection: $appearance)

@@ -129,6 +129,7 @@ final class Tracker: ObservableObject {
         installInboxWatcher()
         scheduleTimer()
         initializeSync()
+        checkWeeklyNotification()
     }
     func refreshInstalledApps() {
         let fm = FileManager.default
@@ -428,8 +429,13 @@ final class Tracker: ObservableObject {
             dirty = true
         }
     }
+    private var lastWeeklyCheck = Date.distantPast
     func tick() {
         let now = Date()
+        if now.timeIntervalSince(lastWeeklyCheck) >= 60 {
+            lastWeeklyCheck = now
+            checkWeeklyNotification()
+        }
         checkpoint(at: now)
         drainInbox()
         if now.timeIntervalSince(lastReconcile) >= 60 {

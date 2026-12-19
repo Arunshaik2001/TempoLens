@@ -52,6 +52,14 @@ desktop.parent.mkdir(parents=True, exist_ok=True)
 desktop.write_text("[Desktop Entry]\nType=Application\nName=TempoLens\n"
     "Comment=Activity monitor\nExec=/usr/bin/python3 " + quote(target / "app.py") +
     "\nIcon=" + str(target / "browser-extension/icon.png") + "\nTerminal=false\nCategories=Utility;Monitor;\n")
+# GApplication notification actions can reactivate TempoLens through D-Bus.
+activation = data / "applications/local.tempolens.Desktop.desktop"
+activation.write_text("[Desktop Entry]\nType=Application\nName=TempoLens\nNoDisplay=true\n"
+    "DBusActivatable=true\nExec=/usr/bin/python3 " + quote(target / "app.py") + "\n")
+service = data / "dbus-1/services/local.tempolens.Desktop.service"
+service.parent.mkdir(parents=True, exist_ok=True)
+service.write_text("[D-BUS Service]\nName=local.tempolens.Desktop\nExec=/usr/bin/python3 " +
+                   quote(target / "app.py") + " --gapplication-service\n")
 try:
     result = subprocess.run(["gnome-extensions", "enable", uuid], capture_output=True, text=True, timeout=10)
     enabled = result.returncode == 0

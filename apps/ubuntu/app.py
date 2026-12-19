@@ -4,6 +4,7 @@ import hashlib
 import math
 import os
 from grouping import aggregate_rows
+import weekly
 import json
 from pathlib import Path
 import subprocess
@@ -214,6 +215,9 @@ class TempoApp(Adw.Application):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", lambda _action, _parameter, fn=callback: fn())
             self.add_action(action)
+        action = Gio.SimpleAction.new("weekly-report", GLib.VariantType.new("s"))
+        action.connect("activate", self.open_weekly)
+        self.add_action(action)
         self.tracker = Tracker()
         self.server = SyncServer(ROOT, lambda: self.tracker.snapshot(include_icons=True))
         config = ROOT / "ui.json"
@@ -228,6 +232,7 @@ class TempoApp(Adw.Application):
         self.tracker.install_watchers()
         self.tracker.tick()
         self.schedule_checks()
+        self.check_weekly()
         GLib.timeout_add_seconds(60, self.retry_sync)
         if self.settings.get("syncEnabled"):
             if self.settings.get("syncTransport") == "tailscale":
@@ -252,6 +257,7 @@ class TempoApp(Adw.Application):
     def periodic_check(self):
         self.check_source = 0
         self.tracker.tick()
+        self.check_weekly()
         self.schedule_checks()
         return GLib.SOURCE_REMOVE
 
@@ -344,7 +350,7 @@ class TempoApp(Adw.Application):
             self.sidebar.append(brand)
             self.sidebar.append(label("WORKSPACE", "eyebrow"))
             first = None
-            for name in ("Today", "History", "Applications", "Browsers", "Device sync", "Settings"):
+            for name in ("Today", "Weekly insights", "History", "Applications", "Browsers", "Device sync", "Settings"):
                 b = Gtk.ToggleButton(label=name)
                 b.add_css_class("nav")
                 b.set_halign(Gtk.Align.FILL)
@@ -514,7 +520,8 @@ class TempoApp(Adw.Application):
         body.add_css_class("content")
         self.scroll.set_child(body)
         body.append(label(self.page, "title"))
-        if self.page in ("Today", "History"): self.report(body)
+        if self.page == "Weekly insights": self.weekly_report(body)
+        elif self.page in ("Today", "History"): self.report(body)
         elif self.page == "Applications": self.applications(body)
         elif self.page == "Browsers": self.browsers(body)
         elif self.page == "Device sync": self.sync_page(body)
@@ -542,7 +549,7 @@ class TempoApp(Adw.Application):
                                        _device=key, _label=label_name))
         return result
 
-    def device_controls(self, body):
+    def device_controls(self, body, show_merge=True):
         devices = self.devices()
         if self.scope not in devices and self.scope != "all": self.scope = "all"
         if len(devices) < 2: return
@@ -553,7 +560,7 @@ class TempoApp(Adw.Application):
         combo.set_selected(names.index(self.scope))
         combo.connect("notify::selected", lambda w, _: self.change_scope(names[w.get_selected()]))
         line.append(combo)
-        if self.scope == "all":
+        if self.scope == "all" and show_merge:
             toggle = SmoothSwitch(active=self.settings.get("mergeDevices", True), valign=Gtk.Align.CENTER)
             toggle.set_tooltip_text("Merge matching apps and websites")
             def change(w, _):
@@ -647,6 +654,38 @@ class TempoApp(Adw.Application):
             body.append(self.report_columns(buckets))
         body.append(label("Website time is included in browser app time. Background times can overlap.", "muted"))
 
+    def limited_list(self, parent, items, key, make_item):
+        """Keep long lists compact and reveal the remainder on demand."""
+        if not hasattr(self, "expanded_lists"): self.expanded_lists = set()
+        for item in items[:10]: parent.append(make_item(item))
+        if len(items) <= 10: return
+        extra = box(True, 8)
+        reveal = Gtk.Revealer()
+        reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        reveal.set_transition_duration(460)
+        reveal.set_child(extra)
+        loaded = False
+        def update(expanded):
+            nonlocal loaded
+            if expanded and not loaded:
+                for item in items[10:]: extra.append(make_item(item))
+                loaded = True
+            reveal.set_reveal_child(expanded)
+        toggle = Gtk.ToggleButton()
+        toggle.add_css_class("segment")
+        def changed(widget):
+            expanded = widget.get_active()
+            if expanded: self.expanded_lists.add(key)
+            else: self.expanded_lists.discard(key)
+            widget.set_label("Show less" if expanded else f"Show more · {len(items)}")
+            update(expanded)
+        toggle.set_active(key in self.expanded_lists)
+        toggle.set_label("Show less" if toggle.get_active() else f"Show more · {len(items)}")
+        update(toggle.get_active())
+        toggle.connect("toggled", changed)
+        parent.append(reveal)
+        parent.append(toggle)
+
     def report_columns(self, buckets):
         columns = box(self.compact_lists, 16)
         columns.set_homogeneous(not self.compact_lists)
@@ -657,14 +696,17 @@ class TempoApp(Adw.Application):
             panel.append(label(title, "heading"))
             if not rows: panel.append(label("No activity yet", "muted"))
             maximum = max((r["total"] for r in rows), default=1)
-            for row in rows:
-                panel.append(self.row(row, with_mode=False))
+            def make_rank(row, maximum=maximum):
+                block = box(True, 6)
+                block.append(self.row(row, with_mode=False))
                 progress = Gtk.ProgressBar()
-                progress.set_size_request(-1, 18)
-                fraction = min(1, row["total"] / maximum)
+                progress.set_size_request(-1, 12)
+                fraction = min(1, row["total"] / max(1, maximum))
                 progress.set_fraction(fraction)
                 self.bar_targets.append((progress, fraction))
-                panel.append(progress)
+                block.append(progress)
+                return block
+            self.limited_list(panel, rows, self.page + ":rank:" + title, make_rank)
             columns.append(panel)
         return columns
 
@@ -783,11 +825,12 @@ class TempoApp(Adw.Application):
         body.append(search)
         listbox = box(True, 8)
 
-        def append_rows(parent, rows):
-            for row in rows:
+        def append_rows(parent, rows, key):
+            def make_item(row):
                 item = self.row(row, True)
                 item.add_css_class("activity-row")
-                parent.append(item)
+                return item
+            self.limited_list(parent, rows, "applications:" + self.kind + ":" + key, make_item)
 
         def fill():
             child = listbox.get_first_child()
@@ -818,11 +861,11 @@ class TempoApp(Adw.Application):
                     section.connect("notify::expanded", expanded)
                     content = box(True, 0)
                     content.set_margin_top(6)
-                    append_rows(content, rows)
+                    append_rows(content, rows, ident)
                     section.set_child(content)
                     listbox.append(section)
             else:
-                append_rows(listbox, matching(buckets))
+                append_rows(listbox, matching(buckets), "all")
             if not listbox.get_first_child():
                 listbox.append(label("No matching applications or websites", "muted"))
         def changed(w):
@@ -1002,7 +1045,96 @@ class TempoApp(Adw.Application):
             self.save_ui()
             self.render()
 
+    def weekly_data(self, start):
+        return weekly.aggregate(self.buckets(), start, self.tracker.state["systemOverrides"])
+
+    def check_weekly(self):
+        if not self.settings.get("weeklyEnabled", False): return
+        import time
+        now = time.monotonic()
+        if now - getattr(self, "_weekly_check", -1000) < 60: return
+        self._weekly_check = now
+        today = dt.date.today()
+        start = weekly.week_start(today) - dt.timedelta(days=7)
+        if self.settings.get("weeklyLast") == start.isoformat(): return
+        data = self.weekly_data(start)
+        if not weekly.due(today, self.settings.get("weeklyLast"), True, data["has_data"]): return
+        notification = Gio.Notification.new("TempoLens weekly insights")
+        apps = ", ".join(x[0] + " " + duration(x[1]) for x in data["apps"][:3]) or "None"
+        sites = ", ".join(x[0] + " " + duration(x[1]) for x in data["sites"][:3]) or "None"
+        notification.set_body(f'{duration(data["total"])} foreground · Apps: {apps} · Sites: {sites}')
+        notification.set_default_action_and_target_value("app.weekly-report", GLib.Variant("s", start.isoformat()))
+        self.settings["weeklyLast"] = start.isoformat()
+        self.save_ui()
+        self.send_notification("weekly-" + start.isoformat(), notification)
+
+    def open_weekly(self, _action, target):
+        self.week_date = dt.date.fromisoformat(target.get_string())
+        self.page = "Weekly insights"
+        self.do_activate()
+        self.render()
+
+    def weekly_report(self, body):
+        self.device_controls(body, show_merge=False)
+        if not hasattr(self, "week_date"):
+            self.week_date = weekly.week_start(dt.date.today()) - dt.timedelta(days=7)
+        start = self.week_date
+        current = self.weekly_data(start)
+        prior = self.weekly_data(start - dt.timedelta(days=7))
+        nav = box(False)
+        def shift(days):
+            self.week_date += dt.timedelta(days=days)
+            self.render()
+        nav.append(button("‹", lambda: shift(-7)))
+        nav.append(label(f'{start:%d %b} – {start + dt.timedelta(days=6):%d %b %Y}', "heading"))
+        if start < weekly.week_start(dt.date.today()): nav.append(button("›", lambda: shift(7)))
+        body.append(nav)
+        panel = card()
+        panel.append(label("Foreground time", "muted"))
+        panel.append(label(duration(current["total"]), "metric"))
+        if prior["has_data"]:
+            diff = current["total"] - prior["total"]
+            panel.append(label("Prior week: " + duration(prior["total"]) + " · " +
+                               ("+" if diff >= 0 else "−") + duration(abs(diff)), "muted"))
+        else: panel.append(label("No prior week data available.", "muted"))
+        body.append(panel)
+        for title, key in (("Applications", "apps"), ("Websites", "sites")):
+            panel = card()
+            panel.append(label(title, "heading"))
+            entries = list(enumerate(current[key], 1))
+            maximum = max((seconds for _, seconds in current[key]), default=1)
+            def make_week_rank(entry, kind=key, maximum=maximum):
+                index, (name, seconds) = entry
+                ident = current["app_ids"].get(name, name) if kind == "apps" else name
+                row = dict(kind="app" if kind == "apps" else "site", ids=[ident], name=name,
+                           system=False, foreground=seconds, background=0, total=seconds)
+                block = box(True, 6)
+                block.append(self.row(row, False))
+                bar = Gtk.ProgressBar()
+                bar.set_fraction(min(1, seconds / max(1, maximum)))
+                block.append(bar)
+                return block
+            self.limited_list(panel, entries, "weekly:" + key, make_week_rank)
+            if not entries: panel.append(label("No activity recorded.", "muted"))
+            body.append(panel)
+        body.append(label("Website time is included in browser time. Device times are summed. Background time is excluded. Visit counts are unavailable. Offline devices may have incomplete data.", "muted"))
+
     def settings_page(self, body):
+        panel = card()
+        line = box(False)
+        line.append(expand(label("Weekly insight notifications")))
+        toggle = SmoothSwitch(active=self.settings.get("weeklyEnabled", False))
+        def weekly_toggle(widget, _):
+            self.settings["weeklyEnabled"] = widget.get_active()
+            self.save_ui()
+            if widget.get_active():
+                self._weekly_check = -1000
+                self.check_weekly()
+        toggle.connect("notify::active", weekly_toggle)
+        line.append(toggle)
+        panel.append(line)
+        panel.append(label("Desktop notification permission is managed by your desktop settings.", "muted"))
+        body.append(panel)
         panel = card()
         panel.append(label("Appearance", "heading"))
         themes = ["System", "Light", "Dark"]
