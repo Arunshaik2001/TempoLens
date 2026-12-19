@@ -321,6 +321,9 @@ class TempoApp(Adw.Application):
         if self.background_start:
             self.background_start = False
             return
+        if not self.settings.get("notificationOnboardingComplete"):
+            self.show_permission_setup()
+            return
         if not self.window:
             self.window = Adw.ApplicationWindow(application=self, title="TempoLens")
             self.window.set_default_size(1060, 740)
@@ -365,8 +368,6 @@ class TempoApp(Adw.Application):
             self.scroll.get_hadjustment().connect("notify::page-size", self.resize_lists)
             self.render()
         self.window.present()
-        if not self.settings.get("notificationSetupSeen"):
-            GLib.idle_add(self.notification_setup)
         if not self.refresh_source:
             self.refresh_source = GLib.timeout_add_seconds(15, self.refresh)
 
@@ -1057,21 +1058,51 @@ class TempoApp(Adw.Application):
         except OSError:
             self.notification_setup_error = "Open your desktop notification settings to allow TempoLens."
 
-    def notification_setup(self):
-        if self.settings.get("notificationSetupSeen"): return False
-        self.settings["notificationSetupSeen"] = True
+    def show_permission_setup(self):
+        if getattr(self, "setup_window", None):
+            self.setup_window.present()
+            return
+        window = Adw.ApplicationWindow(application=self, title="Welcome to TempoLens")
+        self.setup_window = window
+        window.set_default_size(620, 440)
+        content = box(True, 18)
+        for setter in (content.set_margin_top, content.set_margin_bottom,
+                       content.set_margin_start, content.set_margin_end): setter(32)
+        content.append(label("Welcome to TempoLens", "title"))
+        description = label("Set up notifications before opening the dashboard.", "muted")
+        description.set_wrap(True)
+        content.append(description)
+        panel = card()
+        panel.append(label("Weekly insight notifications", "heading"))
+        detail = label("Allow notifications and sounds in your desktop settings to receive weekly summaries.", "muted")
+        detail.set_wrap(True)
+        panel.append(detail)
+        panel.append(button("Open Notification Settings", self.open_notification_settings))
+        def enable():
+            self.settings["weeklyEnabled"] = True
+            self.finish_permission_setup()
+            self.check_weekly()
+        panel.append(button("Enable weekly insights", enable))
+        content.append(panel)
+        content.append(expand(box(True)))
+        footer = box(False)
+        footer.append(expand(box(False)))
+        footer.append(button("Skip for now", self.finish_permission_setup))
+        content.append(footer)
+        window.set_content(content)
+        def closed(*_):
+            self.finish_permission_setup()
+            return True
+        window.connect("close-request", closed)
+        window.present()
+
+    def finish_permission_setup(self):
+        self.settings["notificationOnboardingComplete"] = True
         self.save_ui()
-        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
-            text="Enable TempoLens notifications",
-            secondary_text="Allow notifications and sounds in your desktop settings for weekly insights.")
-        dialog.add_button("Later", Gtk.ResponseType.CANCEL)
-        dialog.add_button("Open Notification Settings", Gtk.ResponseType.OK)
-        def response(widget, result):
-            widget.close()
-            if result == Gtk.ResponseType.OK: self.open_notification_settings()
-        dialog.connect("response", response)
-        dialog.present()
-        return False
+        window = self.setup_window
+        self.setup_window = None
+        window.destroy()
+        self.do_activate()
 
     def weekly_data(self, start):
         return weekly.aggregate(self.buckets(), start, self.tracker.state["systemOverrides"])
