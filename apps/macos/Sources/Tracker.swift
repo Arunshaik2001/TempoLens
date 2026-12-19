@@ -302,10 +302,22 @@ final class Tracker: ObservableObject {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let paths = ["Brave": "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
                      "Chrome": "Library/Application Support/Google/Chrome/NativeMessagingHosts"]
+        var extensionIDs = ["ilmlaehcdoebbjnoebdehhcbfckbhjpb"]
+        if let config = Bundle.main.url(forResource: "store-extension-id", withExtension: "txt"),
+           let raw = try? String(contentsOf: config, encoding: .utf8) {
+            let storeID = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !storeID.isEmpty {
+                guard storeID.range(of: "^[a-p]{32}$", options: .regularExpression) != nil else {
+                    setupMessage = "Invalid Chrome Web Store extension ID in the app bundle."
+                    return
+                }
+                if !extensionIDs.contains(storeID) { extensionIDs.append(storeID) }
+            }
+        }
         let manifest: [String: Any] = [
             "name": "com.tempolens.host", "description": "TempoLens local activity bridge",
             "path": host.path, "type": "stdio",
-            "allowed_origins": ["chrome-extension://ilmlaehcdoebbjnoebdehhcbfckbhjpb/"]
+            "allowed_origins": extensionIDs.map { "chrome-extension://\($0)/" }
         ]
         do {
             let data = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])

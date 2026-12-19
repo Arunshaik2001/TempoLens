@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from extension_ids import allowed_origins
 
 source = Path(__file__).resolve().parent
 data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
@@ -13,6 +14,8 @@ target = data / "tempolens" / "app"
 extension_source = source.parents[1] / "shared/browser-extension"
 if not (extension_source / "manifest.json").is_file():
     raise SystemExit("Missing browser-extension folder. Extract the complete package first.")
+store_id_file = source.parents[1] / "shared/store-extension-id.txt"
+origins = allowed_origins(store_id_file)
 try:
     import gi
     gi.require_version("Gtk", "4.0")
@@ -23,6 +26,10 @@ except (ImportError, ValueError):
     raise SystemExit("Install dependencies first:\nsudo apt install python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-4.0 gir1.2-adw-1 openssl")
 
 target.mkdir(parents=True, exist_ok=True)
+if store_id_file.exists():
+    shutil.copy2(store_id_file, target / "store-extension-id.txt")
+else:
+    (target / "store-extension-id.txt").write_text("")
 shutil.copytree(extension_source, target / "browser-extension", dirs_exist_ok=True)
 for item in source.iterdir():
     if item.name in ("install.py", "__pycache__"): continue
@@ -33,7 +40,7 @@ host = target / "native-host.py"
 host.chmod(0o755)
 manifest = {"name": "com.tempolens.host", "description": "TempoLens local activity bridge",
             "path": str(host), "type": "stdio",
-            "allowed_origins": ["chrome-extension://ilmlaehcdoebbjnoebdehhcbfckbhjpb/"]}
+            "allowed_origins": origins}
 for browser in ("BraveSoftware/Brave-Browser", "google-chrome"):
     folder = config / browser / "NativeMessagingHosts"
     folder.mkdir(parents=True, exist_ok=True)
