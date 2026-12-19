@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import ServiceManagement
+import UserNotifications
 
 enum SectionPage: String, CaseIterable, Identifiable {
     case today = "Today", weekly = "Weekly insights", history = "History", apps = "Applications", browsers = "Browsers", settings = "Settings"
@@ -23,6 +24,9 @@ struct Shell: View {
     @State private var weekDate = Date().addingTimeInterval(-7 * 86400)
     @AppStorage("weeklyEnabled") private var weeklyEnabled = false
     @State private var notificationTestStatus = ""
+    @AppStorage("notificationOnboardingComplete") private var onboardingComplete = false
+    @State private var notificationAuthorization: UNAuthorizationStatus = .notDetermined
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("appearance") private var appearance = "System"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var colorScheme: ColorScheme? {
@@ -36,6 +40,62 @@ struct Shell: View {
         })
     }
     var body: some View {
+        Group {
+            if onboardingComplete { dashboard }
+            else { permissionSetup }
+        }
+        .foregroundStyle(Ink.text).preferredColorScheme(colorScheme)
+        .background(Ink.bg)
+    }
+    private func refreshNotificationPermission() {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            DispatchQueue.main.async { notificationAuthorization = settings.authorizationStatus }
+        }
+    }
+    private func finishSetup(weekly: Bool) {
+        if weekly { tracker.setWeeklyNotifications(true) }
+        withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) { onboardingComplete = true }
+    }
+    var permissionSetup: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            BrandMark(size: 48)
+            heading("Welcome to TempoLens", "Set up your notification preferences before opening the dashboard.")
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Weekly insight notifications", systemImage: "bell.badge")
+                    .font(.system(size: 17, weight: .semibold))
+                Text("Allow alerts and sounds for your weekly activity summary. You can change this in Settings anytime.")
+                    .foregroundStyle(Ink.muted)
+                if notificationAuthorization == .authorized || notificationAuthorization == .provisional {
+                    Button("Continue with weekly notifications") { finishSetup(weekly: true) }
+                } else if notificationAuthorization == .denied {
+                    Button("Open Notification Settings") { NotificationSetup.openSettings() }
+                    Text("Allow TempoLens in System Settings, then return here.")
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Button("Continue") { finishSetup(weekly: false) }
+                } else {
+                    Button("Allow notifications") {
+                        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                            DispatchQueue.main.async {
+                                refreshNotificationPermission()
+                                if granted { finishSetup(weekly: true) }
+                            }
+                        }
+                    }
+                }
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
+            Spacer()
+            HStack {
+                Spacer()
+                Button("Skip for now") { finishSetup(weekly: false) }.buttonStyle(.plain)
+                    .foregroundStyle(Ink.muted)
+            }
+        }
+        .padding(40).frame(maxWidth: 650, maxHeight: .infinity, alignment: .leading)
+        .frame(minWidth: 930, minHeight: 650)
+        .onAppear { refreshNotificationPermission() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { refreshNotificationPermission() } }
+    }
+    var dashboard: some View {
         HStack(spacing: 0) {
             sidebar
             Rectangle().fill(Ink.line).frame(width: 1)
