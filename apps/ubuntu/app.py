@@ -482,6 +482,8 @@ class TempoApp(Adw.Application):
     def refresh(self):
         if self.tip_owner is not None: return True
         if self.window and self.window.get_visible():
+            if self.page == "Settings" and hasattr(self, "permission_status_label"):
+                self.permission_status_label.set_text(self.notification_status_text())
             if self.page in ("Today", "History"):
                 adjustment = self.scroll.get_vadjustment()
                 position = adjustment.get_value()
@@ -1071,6 +1073,11 @@ class TempoApp(Adw.Application):
         child = Gio.Settings.new_full(app, None, "/org/gnome/desktop/notifications/application/" + key + "/")
         return child.get_boolean("enable")
 
+    def notification_status_text(self):
+        status = self.notification_permission()
+        return "Permission granted" if status is True else (
+            "Permission denied or not configured" if status is False else "Permission status unavailable")
+
     def show_permission_setup(self):
         if getattr(self, "setup_window", None):
             self.setup_window.present()
@@ -1217,6 +1224,9 @@ class TempoApp(Adw.Application):
 
     def settings_page(self, body):
         panel = card()
+        panel.append(label("Notifications", "heading"))
+        self.permission_status_label = label(self.notification_status_text(), "muted")
+        panel.append(self.permission_status_label)
         line = box(False)
         line.append(expand(label("Weekly insight notifications")))
         toggle = SmoothSwitch(active=self.settings.get("weeklyEnabled", False))
@@ -1229,7 +1239,9 @@ class TempoApp(Adw.Application):
         toggle.connect("notify::active", weekly_toggle)
         line.append(toggle)
         panel.append(line)
-        panel.append(label("Desktop notification permission is managed by your desktop settings.", "muted"))
+        explanation = label("Weekly summaries require notification permission and the weekly switch. Delivery resumes when TempoLens runs after a missed week.", "muted")
+        explanation.set_wrap(True)
+        panel.append(explanation)
         panel.append(button("Open Notification Settings", self.open_notification_settings))
         body.append(panel)
         panel = card()
