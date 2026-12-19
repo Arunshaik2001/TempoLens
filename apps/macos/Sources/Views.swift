@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import ServiceManagement
 import UserNotifications
+import Combine
 
 enum SectionPage: String, CaseIterable, Identifiable {
     case today = "Today", weekly = "Weekly insights", history = "History", apps = "Applications", browsers = "Browsers", settings = "Settings"
@@ -66,7 +67,8 @@ struct Shell: View {
                 Text("Allow alerts and sounds for your weekly activity summary. You can change this in Settings anytime.")
                     .foregroundStyle(Ink.muted)
                 if notificationAuthorization == .authorized || notificationAuthorization == .provisional {
-                    Button("Continue with weekly notifications") { finishSetup(weekly: true) }
+                    Label("Granted", systemImage: "checkmark.circle.fill").foregroundStyle(Ink.mint)
+                    Button("Continue") { finishSetup(weekly: true) }
                 } else if notificationAuthorization == .denied {
                     Button("Open Notification Settings") { NotificationSetup.openSettings() }
                     Text("Allow TempoLens in System Settings, then return here.")
@@ -77,7 +79,7 @@ struct Shell: View {
                         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
                             DispatchQueue.main.async {
                                 refreshNotificationPermission()
-                                if granted { finishSetup(weekly: true) }
+                                if granted { notificationAuthorization = .authorized }
                             }
                         }
                     }
@@ -93,6 +95,9 @@ struct Shell: View {
         .padding(40).frame(maxWidth: 650, maxHeight: .infinity, alignment: .leading)
         .frame(minWidth: 930, minHeight: 650)
         .onAppear { refreshNotificationPermission() }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+            refreshNotificationPermission()
+        }
         .onChange(of: scenePhase) { _, phase in if phase == .active { refreshNotificationPermission() } }
     }
     var dashboard: some View {
