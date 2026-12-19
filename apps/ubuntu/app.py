@@ -1058,6 +1058,19 @@ class TempoApp(Adw.Application):
         except OSError:
             self.notification_setup_error = "Open your desktop notification settings to allow TempoLens."
 
+    def notification_permission(self):
+        source = Gio.SettingsSchemaSource.get_default()
+        if not source: return None
+        parent = source.lookup("org.gnome.desktop.notifications", True)
+        app = source.lookup("org.gnome.desktop.notifications.application", True)
+        if not parent or not app or not parent.has_key("application-children") or not app.has_key("enable"):
+            return None
+        settings = Gio.Settings.new_full(parent, None, None)
+        key = "local-tempolens-desktop"
+        if key not in settings.get_strv("application-children"): return False
+        child = Gio.Settings.new_full(app, None, "/org/gnome/desktop/notifications/application/" + key + "/")
+        return child.get_boolean("enable")
+
     def show_permission_setup(self):
         if getattr(self, "setup_window", None):
             self.setup_window.present()
@@ -1077,12 +1090,33 @@ class TempoApp(Adw.Application):
         detail = label("Allow notifications and sounds in your desktop settings to receive weekly summaries.", "muted")
         detail.set_wrap(True)
         panel.append(detail)
-        panel.append(button("Open Notification Settings", self.open_notification_settings))
+        permission_actions = box(True, 8)
+        panel.append(permission_actions)
+        last_status = object()
         def enable():
             self.settings["weeklyEnabled"] = True
             self.finish_permission_setup()
             self.check_weekly()
-        panel.append(button("Enable weekly insights", enable))
+        def update_permission():
+            nonlocal last_status
+            status = self.notification_permission()
+            if status == last_status: return True
+            last_status = status
+            child = permission_actions.get_first_child()
+            while child:
+                nxt = child.get_next_sibling()
+                permission_actions.remove(child)
+                child = nxt
+            if status is True:
+                permission_actions.append(label("Granted", "muted"))
+                permission_actions.append(button("Continue", enable))
+            else:
+                permission_actions.append(button("Open Notification Settings", self.open_notification_settings))
+                if status is None:
+                    permission_actions.append(button("Continue with weekly insights", enable))
+            return True
+        update_permission()
+        self.setup_permission_timer = GLib.timeout_add_seconds(2, update_permission)
         content.append(panel)
         content.append(expand(box(True)))
         footer = box(False)
@@ -1097,6 +1131,9 @@ class TempoApp(Adw.Application):
         window.present()
 
     def finish_permission_setup(self):
+        if getattr(self, "setup_permission_timer", 0):
+            GLib.source_remove(self.setup_permission_timer)
+            self.setup_permission_timer = 0
         self.settings["notificationOnboardingComplete"] = True
         self.save_ui()
         window = self.setup_window
