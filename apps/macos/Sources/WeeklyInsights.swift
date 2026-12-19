@@ -9,29 +9,7 @@ enum NotificationSetup {
             NSWorkspace.shared.open(url)
         }
     }
-    static func firstLaunch() {
-        let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: "notificationSetupSeen") else { return }
-        defaults.set(true, forKey: "notificationSetupSeen")
-        let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
-            if settings.authorizationStatus == .notDetermined {
-                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-                    if !granted { DispatchQueue.main.async { offerSettings() } }
-                }
-            } else if settings.authorizationStatus == .denied {
-                DispatchQueue.main.async { offerSettings() }
-            }
-        }
-    }
-    private static func offerSettings() {
-        let alert = NSAlert()
-        alert.messageText = "Enable TempoLens notifications"
-        alert.informativeText = "Open Notification Settings to allow alerts and sounds for weekly insights."
-        alert.addButton(withTitle: "Open Notification Settings")
-        alert.addButton(withTitle: "Later")
-        if alert.runModal() == .alertFirstButtonReturn { openSettings() }
-    }
+
 }
 final class WeeklyRoute: ObservableObject {
     static let shared = WeeklyRoute()
