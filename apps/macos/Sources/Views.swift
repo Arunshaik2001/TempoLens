@@ -24,7 +24,6 @@ struct Shell: View {
     @State private var date = Date()
     @State private var weekDate = Date().addingTimeInterval(-7 * 86400)
     @AppStorage("weeklyEnabled") private var weeklyEnabled = false
-    @State private var notificationTestStatus = ""
     @AppStorage("notificationOnboardingComplete") private var onboardingComplete = false
     @State private var notificationAuthorization: UNAuthorizationStatus = .notDetermined
     @Environment(\.scenePhase) private var scenePhase
@@ -608,14 +607,27 @@ struct Shell: View {
         VStack(alignment: .leading, spacing: 18) {
             heading("Settings", "Control tracking and local data.")
             syncSettings
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Notifications").font(.system(size: 17, weight: .semibold))
+                HStack {
+                    if notificationAuthorization == .authorized || notificationAuthorization == .provisional {
+                        Label("Permission granted", systemImage: "checkmark.circle.fill").foregroundStyle(Ink.mint)
+                    } else if notificationAuthorization == .denied {
+                        Label("Permission denied", systemImage: "bell.slash").foregroundStyle(Ink.muted)
+                    } else {
+                        Label("Permission not requested", systemImage: "bell").foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    Button("Open Notification Settings") { NotificationSetup.openSettings() }
+                }.font(.system(size: 13))
                 Toggle("Weekly insight notifications", isOn: Binding(get: { weeklyEnabled }, set: { tracker.setWeeklyNotifications($0) }))
-                Button("Notification Settings") { NotificationSetup.openSettings() }
-                Button("Send test notification") { tracker.sendWeeklyTest { notificationTestStatus = $0 } }
-                if !notificationTestStatus.isEmpty {
-                    Text(notificationTestStatus).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                Text("When enabled and permission is granted, TempoLens sends a summary after each week ends. If the tracker is stopped, delivery waits until it runs again.")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
+                .onAppear { refreshNotificationPermission() }
+                .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+                    refreshNotificationPermission()
                 }
-            }.padding(20).panel()
             VStack(alignment: .leading, spacing: 12) {
                 Text("Appearance").font(.system(size: 16, weight: .semibold))
                 SmoothSegments(titles: [("System", "System"), ("Light", "Light"), ("Dark", "Dark")], selection: $appearance)
