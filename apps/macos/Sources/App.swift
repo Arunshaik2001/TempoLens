@@ -1,7 +1,25 @@
 import SwiftUI
 import AppKit
+import UserNotifications
 
-final class TempoLensDelegate: NSObject, NSApplicationDelegate {
+final class TempoLensDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completion([.banner, .sound])
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completion: @escaping () -> Void) {
+        if let week = response.notification.request.content.userInfo["week"] as? String {
+            DispatchQueue.main.async {
+                self.showDashboard()
+                WeeklyRoute.shared.weekKey = week
+            }
+        }
+        completion()
+    }
     private var stopping = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -55,6 +73,7 @@ struct TrackerMenu: View {
 struct TempoLensApp: App {
     @NSApplicationDelegateAdaptor(TempoLensDelegate.self) private var delegate
     @StateObject private var tracker = Tracker()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         Window("TempoLens", id: "dashboard") {
@@ -65,6 +84,10 @@ struct TempoLensApp: App {
 
         MenuBarExtra("TempoLens", systemImage: "waveform") {
             TrackerMenu(delegate: delegate).environmentObject(tracker)
+                .onReceive(WeeklyRoute.shared.$weekKey.compactMap { $0 }) { _ in
+                    delegate.showDashboard()
+                    openWindow(id: "dashboard")
+                }
         }
     }
 }
