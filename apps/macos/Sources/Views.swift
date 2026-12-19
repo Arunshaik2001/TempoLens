@@ -546,6 +546,7 @@ struct Shell: View {
             syncSettings
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Weekly insight notifications", isOn: Binding(get: { weeklyEnabled }, set: { tracker.setWeeklyNotifications($0) }))
+                Button("Notification Settings") { NotificationSetup.openSettings() }
                 Button("Send test notification") { tracker.sendWeeklyTest { notificationTestStatus = $0 } }
                 if !notificationTestStatus.isEmpty {
                     Text(notificationTestStatus).font(.system(size: 12)).foregroundStyle(Ink.muted)
