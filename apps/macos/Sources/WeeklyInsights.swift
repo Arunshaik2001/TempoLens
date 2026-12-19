@@ -7,6 +7,29 @@ final class WeeklyRoute: ObservableObject {
     @Published var weekKey: String?
 }
 extension Tracker {
+    func sendWeeklyTest(completion: @escaping (String) -> Void) {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+            guard granted else {
+                DispatchQueue.main.async { completion(error?.localizedDescription ?? "Enable TempoLens notifications in System Settings.") }
+                return
+            }
+            DispatchQueue.main.async {
+                let week = WeekRange(containing: Date()).previous
+                let summary = WeekSummary.aggregate(self.reportBuckets, week: week, overrides: self.state.systemOverrides)
+                let content = UNMutableNotificationContent()
+                content.sound = .default
+                content.title = "TempoLens weekly insights · Test"
+                let apps = summary.apps.prefix(3).map { $0.name + " " + WeeklyDelivery.duration($0.seconds) }.joined(separator: ", ")
+                let sites = summary.sites.prefix(3).map { $0.name + " " + WeeklyDelivery.duration($0.seconds) }.joined(separator: ", ")
+                content.body = "\(WeeklyDelivery.duration(summary.total)) foreground · Apps: \(apps.isEmpty ? "None" : apps) · Sites: \(sites.isEmpty ? "None" : sites)"
+                content.userInfo = ["week": week.key]
+                center.add(UNNotificationRequest(identifier: "weekly-test-" + UUID().uuidString, content: content, trigger: nil)) { error in
+                    DispatchQueue.main.async { completion(error?.localizedDescription ?? "Test notification sent.") }
+                }
+            }
+        }
+    }
     func setWeeklyNotifications(_ enabled: Bool) {
         guard enabled else {
             UserDefaults.standard.set(false, forKey: "weeklyEnabled")
@@ -35,6 +58,7 @@ extension Tracker {
                       defaults.bool(forKey: "weeklyEnabled"),
                       defaults.string(forKey: "weeklyLast") != week.key else { return }
                 let content = UNMutableNotificationContent()
+                content.sound = .default
                 content.title = "TempoLens weekly insights"
                 let apps = summary.apps.prefix(3).map { $0.name + " " + WeeklyDelivery.duration($0.seconds) }.joined(separator: ", ")
                 let sites = summary.sites.prefix(3).map { $0.name + " " + WeeklyDelivery.duration($0.seconds) }.joined(separator: ", ")
