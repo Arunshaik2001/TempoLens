@@ -73,7 +73,6 @@ struct Shell: View {
                     Button("Open Notification Settings") { NotificationSetup.openSettings() }
                     Text("Allow TempoLens in System Settings, then return here.")
                         .font(.system(size: 12)).foregroundStyle(Ink.muted)
-                    Button("Continue") { finishSetup(weekly: false) }
                 } else {
                     Button("Allow notifications") {
                         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
