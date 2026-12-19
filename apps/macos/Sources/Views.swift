@@ -22,6 +22,7 @@ struct Shell: View {
     @State private var date = Date()
     @State private var weekDate = Date().addingTimeInterval(-7 * 86400)
     @AppStorage("weeklyEnabled") private var weeklyEnabled = false
+    @State private var notificationTestStatus = ""
     @AppStorage("appearance") private var appearance = "System"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var colorScheme: ColorScheme? {
@@ -543,8 +544,13 @@ struct Shell: View {
         VStack(alignment: .leading, spacing: 18) {
             heading("Settings", "Control tracking and local data.")
             syncSettings
-            Toggle("Weekly insight notifications", isOn: Binding(get: { weeklyEnabled }, set: { tracker.setWeeklyNotifications($0) }))
-                .padding(20).panel()
+            VStack(alignment: .leading, spacing: 10) {
+                Toggle("Weekly insight notifications", isOn: Binding(get: { weeklyEnabled }, set: { tracker.setWeeklyNotifications($0) }))
+                Button("Send test notification") { tracker.sendWeeklyTest { notificationTestStatus = $0 } }
+                if !notificationTestStatus.isEmpty {
+                    Text(notificationTestStatus).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                }
+            }.padding(20).panel()
             VStack(alignment: .leading, spacing: 12) {
                 Text("Appearance").font(.system(size: 16, weight: .semibold))
                 SmoothSegments(titles: [("System", "System"), ("Light", "Light"), ("Dark", "Dark")], selection: $appearance)
