@@ -140,29 +140,50 @@ struct Shell: View {
                 }.pickerStyle(.menu).frame(maxWidth: 280)
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text("Foreground time").foregroundStyle(Ink.muted)
-                Text(WeeklyDelivery.duration(current.total)).font(.system(size: 32, weight: .bold))
+                Label("Foreground time", systemImage: "clock")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.accent)
+                Text(WeeklyDelivery.duration(current.total))
+                    .font(.system(size: 38, weight: .bold, design: .rounded)).monospacedDigit()
                 if prior.hasData {
                     Text("Prior week: " + WeeklyDelivery.duration(prior.total) + " · " +
                          (current.total >= prior.total ? "+" : "−") +
                          WeeklyDelivery.duration(abs(current.total - prior.total)))
                 } else { Text("No prior week data available.") }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
-            ForEach([("Applications", current.apps), ("Websites", current.sites)], id: \.0) { title, ranks in
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(title).font(.headline)
-                    if ranks.isEmpty { Text("No activity recorded.").foregroundStyle(Ink.muted) }
-                    ForEach(Array(ranks.enumerated()), id: \.element.id) { index, rank in
-                        HStack {
-                            Text("\(index + 1). \(rank.name)")
-                            Spacer()
-                            Text(WeeklyDelivery.duration(rank.seconds)).foregroundStyle(Ink.muted)
-                        }
-                    }
-                }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
-            }
+            rankingPair(weeklyRows(current.apps, kind: "app"), weeklyRows(current.sites, kind: "site"))
             Text("Website time is included in browser time. Totals sum devices in the selected scope. Background time is excluded. Visit counts are unavailable in hourly history. Offline devices may have incomplete data.")
                 .font(.system(size: 13)).foregroundStyle(Ink.muted)
+        }
+    }
+    func weeklyRows(_ ranks: [WeekRank], kind: String) -> [ActivityRow] {
+        ranks.map { rank in
+            var row = ActivityRow(id: kind + ":" + rank.id, name: rank.name, kind: kind,
+                system: false, foreground: rank.seconds, background: 0, mode: .foreground,
+                keys: [kind + ":" + rank.id], deviceID: "local")
+            row.summed = rank.seconds
+            return row
+        }
+    }
+    @State private var expandedLists: Set<String> = []
+    @ViewBuilder func limitedList<T: Identifiable, Content: View>(
+        _ items: [T], key: String, @ViewBuilder content: @escaping (T) -> Content
+    ) -> some View {
+        let expanded = expandedLists.contains(key)
+        ForEach(Array((expanded ? items : Array(items.prefix(10)))), content: content)
+            .transition(.opacity)
+        if items.count > 10 {
+            Button {
+                withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) {
+                    if expanded { expandedLists.remove(key) } else { expandedLists.insert(key) }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(expanded ? "Show less" : "Show more · \(items.count)")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.accent)
+                .frame(maxWidth: .infinity).padding(.vertical, 9)
+                .background(Ink.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+            }.buttonStyle(.plain)
         }
     }
     var report: some View {
@@ -276,7 +297,7 @@ struct Shell: View {
                         .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 }.frame(maxWidth: .infinity, minHeight: 135, alignment: .leading)
             } else {
-                ForEach(rows) { row in
+                limitedList(rows, key: page.rawValue + ":" + title) { row in
                     VStack(spacing: 7) {
                         HStack(spacing: 10) {
                             ItemIcon(row: row)
@@ -378,7 +399,7 @@ struct Shell: View {
                             set: { if $0 { expandedDevices.insert(device) } else { expandedDevices.remove(device) } }
                         ))) {
                             VStack(spacing: 8) {
-                                ForEach(rows) { activityItem($0) }
+                                limitedList(rows, key: "applications:" + itemKind + ":" + device) { activityItem($0) }
                             }.padding(.top, 10)
                         } label: {
                             HStack(spacing: 10) {
@@ -392,7 +413,7 @@ struct Shell: View {
                     }
                 }
             } else {
-                ForEach(filtered) { activityItem($0) }
+                limitedList(filtered, key: "applications:" + itemKind + ":all") { activityItem($0) }
             }
         }
     }
