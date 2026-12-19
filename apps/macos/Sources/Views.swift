@@ -3,10 +3,11 @@ import AppKit
 import ServiceManagement
 
 enum SectionPage: String, CaseIterable, Identifiable {
-    case today = "Today", history = "History", apps = "Applications", browsers = "Browsers", settings = "Settings"
+    case today = "Today", weekly = "Weekly insights", history = "History", apps = "Applications", browsers = "Browsers", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
         switch self {
+        case .weekly: return "calendar.badge.clock"
         case .today: return "square.grid.2x2"
         case .history: return "clock.arrow.circlepath"
         case .apps: return "square.stack.3d.up"
@@ -19,6 +20,8 @@ struct Shell: View {
     @EnvironmentObject var tracker: Tracker
     @State private var page: SectionPage = .today
     @State private var date = Date()
+    @State private var weekDate = Date().addingTimeInterval(-7 * 86400)
+    @AppStorage("weeklyEnabled") private var weeklyEnabled = false
     @AppStorage("appearance") private var appearance = "System"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var colorScheme: ColorScheme? {
@@ -38,6 +41,7 @@ struct Shell: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     switch page {
+                    case .weekly: weeklyReport
                     case .today, .history: report
                     case .apps: applications
                     case .browsers: browserPage
@@ -52,6 +56,16 @@ struct Shell: View {
         .frame(minWidth: 930, minHeight: 650)
         .foregroundStyle(Ink.text).preferredColorScheme(colorScheme)
         .background(Ink.bg)
+        .onReceive(WeeklyRoute.shared.$weekKey.compactMap { $0 }) { key in
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd"
+            if let date = formatter.date(from: key) { weekDate = date; page = .weekly }
+            WeeklyRoute.shared.weekKey = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .weeklySettingsChanged)) { _ in
+            weeklyEnabled = UserDefaults.standard.bool(forKey: "weeklyEnabled")
+        }
     }
     var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -102,6 +116,53 @@ struct Shell: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 32, weight: .bold, design: .rounded)).tracking(-1.1)
             Text(subtitle).font(.system(size: 14)).foregroundStyle(Ink.muted)
+        }
+    }
+    var weeklyReport: some View {
+        let week = WeekRange(containing: weekDate)
+        let current = WeekSummary.aggregate(tracker.reportBuckets, week: week, overrides: tracker.state.systemOverrides)
+        let prior = WeekSummary.aggregate(tracker.reportBuckets, week: week.previous, overrides: tracker.state.systemOverrides)
+        return VStack(alignment: .leading, spacing: 20) {
+            heading("Weekly insights", "Foreground activity by week.")
+            HStack {
+                Button("Previous") { weekDate = week.previous.start }
+                Text(week.title).font(.headline)
+                Button("Next") { weekDate = week.end }
+                    .disabled(week.end >= WeekRange(containing: Date()).end)
+            }
+            if !tracker.remoteDevices.isEmpty {
+                Picker("Devices", selection: $tracker.reportDevice) {
+                    Text("All devices").tag("all")
+                    Text("This Mac").tag("local")
+                    ForEach(tracker.remoteDevices.values.sorted { $0.name < $1.name }) { device in
+                        Text(device.name + " · " + device.platform).tag(device.id)
+                    }
+                }.pickerStyle(.menu).frame(maxWidth: 280)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Foreground time").foregroundStyle(Ink.muted)
+                Text(WeeklyDelivery.duration(current.total)).font(.system(size: 32, weight: .bold))
+                if prior.hasData {
+                    Text("Prior week: " + WeeklyDelivery.duration(prior.total) + " · " +
+                         (current.total >= prior.total ? "+" : "−") +
+                         WeeklyDelivery.duration(abs(current.total - prior.total)))
+                } else { Text("No prior week data available.") }
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
+            ForEach([("Applications", current.apps), ("Websites", current.sites)], id: \.0) { title, ranks in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(title).font(.headline)
+                    if ranks.isEmpty { Text("No activity recorded.").foregroundStyle(Ink.muted) }
+                    ForEach(Array(ranks.enumerated()), id: \.element.id) { index, rank in
+                        HStack {
+                            Text("\(index + 1). \(rank.name)")
+                            Spacer()
+                            Text(WeeklyDelivery.duration(rank.seconds)).foregroundStyle(Ink.muted)
+                        }
+                    }
+                }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
+            }
+            Text("Website time is included in browser time. Totals sum devices in the selected scope. Background time is excluded. Visit counts are unavailable in hourly history. Offline devices may have incomplete data.")
+                .font(.system(size: 13)).foregroundStyle(Ink.muted)
         }
     }
     var report: some View {
@@ -461,6 +522,8 @@ struct Shell: View {
         VStack(alignment: .leading, spacing: 18) {
             heading("Settings", "Control tracking and local data.")
             syncSettings
+            Toggle("Weekly insight notifications", isOn: Binding(get: { weeklyEnabled }, set: { tracker.setWeeklyNotifications($0) }))
+                .padding(20).panel()
             VStack(alignment: .leading, spacing: 12) {
                 Text("Appearance").font(.system(size: 16, weight: .semibold))
                 SmoothSegments(titles: [("System", "System"), ("Light", "Light"), ("Dark", "Dark")], selection: $appearance)
