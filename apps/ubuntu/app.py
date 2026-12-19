@@ -474,9 +474,10 @@ class TempoApp(Adw.Application):
         self.style.set_color_scheme(schemes.get(self.theme, Adw.ColorScheme.DEFAULT))
 
     def navigate(self, widget, name):
-        if not widget.get_active(): return
+        if not widget.get_active() or self.page == name: return
         self.page = name
         self.search = ""
+        if name == "Weekly insights": self.week_date = weekly.week_start(dt.date.today())
         if hasattr(self, "scroll"): self.render()
 
     def refresh(self):
@@ -1180,7 +1181,7 @@ class TempoApp(Adw.Application):
     def weekly_report(self, body):
         self.device_controls(body, show_merge=False)
         if not hasattr(self, "week_date"):
-            self.week_date = weekly.week_start(dt.date.today()) - dt.timedelta(days=7)
+            self.week_date = weekly.week_start(dt.date.today())
         start = self.week_date
         current = self.weekly_data(start)
         prior = self.weekly_data(start - dt.timedelta(days=7))
