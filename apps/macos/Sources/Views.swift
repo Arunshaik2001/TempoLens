@@ -22,7 +22,7 @@ struct Shell: View {
     @EnvironmentObject var tracker: Tracker
     @State private var page: SectionPage = .today
     @State private var date = Date()
-    @State private var weekDate = Date().addingTimeInterval(-7 * 86400)
+    @State private var weekDate = Date()
     @AppStorage("weeklyEnabled") private var weeklyEnabled = false
     @AppStorage("notificationOnboardingComplete") private var onboardingComplete = false
     @State private var notificationAuthorization: UNAuthorizationStatus = .notDetermined
@@ -145,6 +145,7 @@ struct Shell: View {
                 Button {
                     withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) { page = item }
                     if item == .today { date = Date() }
+                    if item == .weekly { weekDate = Date() }
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: item.icon).font(.system(size: 15, weight: .medium)).frame(width: 20)
