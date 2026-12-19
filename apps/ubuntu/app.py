@@ -365,6 +365,8 @@ class TempoApp(Adw.Application):
             self.scroll.get_hadjustment().connect("notify::page-size", self.resize_lists)
             self.render()
         self.window.present()
+        if not self.settings.get("notificationSetupSeen"):
+            GLib.idle_add(self.notification_setup)
         if not self.refresh_source:
             self.refresh_source = GLib.timeout_add_seconds(15, self.refresh)
 
@@ -1045,6 +1047,32 @@ class TempoApp(Adw.Application):
             self.save_ui()
             self.render()
 
+    def open_notification_settings(self, *_):
+        # Sending a notification registers the desktop application with GNOME.
+        notice = Gio.Notification.new("TempoLens notifications")
+        notice.set_body("Weekly insights can appear here when enabled in TempoLens Settings.")
+        self.send_notification("notification-setup", notice)
+        try:
+            subprocess.Popen(["gnome-control-center", "notifications"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            self.notification_setup_error = "Open your desktop notification settings to allow TempoLens."
+
+    def notification_setup(self):
+        if self.settings.get("notificationSetupSeen"): return False
+        self.settings["notificationSetupSeen"] = True
+        self.save_ui()
+        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
+            text="Enable TempoLens notifications",
+            secondary_text="Allow notifications and sounds in your desktop settings for weekly insights.")
+        dialog.add_button("Later", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Open Notification Settings", Gtk.ResponseType.OK)
+        def response(widget, result):
+            widget.close()
+            if result == Gtk.ResponseType.OK: self.open_notification_settings()
+        dialog.connect("response", response)
+        dialog.present()
+        return False
+
     def weekly_data(self, start):
         return weekly.aggregate(self.buckets(), start, self.tracker.state["systemOverrides"])
 
@@ -1134,6 +1162,7 @@ class TempoApp(Adw.Application):
         line.append(toggle)
         panel.append(line)
         panel.append(label("Desktop notification permission is managed by your desktop settings.", "muted"))
+        panel.append(button("Open Notification Settings", self.open_notification_settings))
         body.append(panel)
         panel = card()
         panel.append(label("Appearance", "heading"))
