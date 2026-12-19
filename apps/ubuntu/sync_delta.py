@@ -182,6 +182,7 @@ class PeerStore:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS sync_times (peer TEXT PRIMARY KEY, completed REAL);
             CREATE TABLE IF NOT EXISTS peers (id TEXT PRIMARY KEY, metadata TEXT);
             CREATE TABLE IF NOT EXISTS buckets (peer TEXT, key TEXT, value TEXT, PRIMARY KEY(peer,key));
         """)
@@ -208,7 +209,15 @@ class PeerStore:
             self.db.executemany("INSERT OR REPLACE INTO buckets VALUES (?,?,?)",
                 ((ident, key, json.dumps(value, separators=(",", ":"))) for key, value in buckets.items()))
 
+    def sync_times(self):
+        return dict(self.db.execute("SELECT peer, completed FROM sync_times"))
+
+    def record_sync(self, ident, completed):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO sync_times VALUES (?, ?)", (ident, completed))
+
     def forget(self, ident):
         with self.db:
+            self.db.execute("DELETE FROM sync_times WHERE peer=?", (ident,))
             self.db.execute("DELETE FROM peers WHERE id=?", (ident,))
             self.db.execute("DELETE FROM buckets WHERE peer=?", (ident,))

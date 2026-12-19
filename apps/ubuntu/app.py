@@ -14,7 +14,7 @@ import threading
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from tracker import Tracker, ROOT, SYSTEM
 from sync import SyncServer, local_address, tailscale_address, vpn_ipv4, private_write
@@ -39,6 +39,9 @@ def hour_at(x, width):
 def label(text, style=None, xalign=0):
     w = Gtk.Label(label=str(text), xalign=xalign)
     if style: w.add_css_class(style)
+    if style == "muted" and len(str(text)) > 40:
+        w.set_wrap(True)
+        w.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
     return w
 
 def box(vertical=True, spacing=12):
@@ -137,6 +140,12 @@ def smooth_segments(options, current, changed):
 
 CSS = """
 window, .root { background: #f5f5fa; color: #252638; }
+.welcome .card, .welcome .heading { color: #252638; }
+.welcome.dark .card, .welcome.dark .heading { color: #edf0fa; }
+.welcome button.setup-action { background: #6344bd; color: white; padding: 10px 16px; }
+.welcome button.setup-action:hover { background: #50349f; }
+.welcome.dark button.setup-action { background: #b6a5ff; color: #211741; }
+.welcome.dark button.setup-action:hover { background: #c9bcff; }
 .root.dark { background: #11131b; color: #edf0fa; }
 .sidebar { background: #eaeaf3; padding: 20px 12px; }
 .dark .sidebar { background: #191c27; }
@@ -220,6 +229,7 @@ class TempoApp(Adw.Application):
         self.add_action(action)
         self.tracker = Tracker()
         self.server = SyncServer(ROOT, lambda: self.tracker.snapshot(include_icons=True))
+        self.server.on_sync = lambda: GLib.idle_add(self.update_sync_status)
         config = ROOT / "ui.json"
         if config.exists(): self.settings = json.loads(config.read_text())
         self.theme = self.settings.get("theme", "System")
@@ -363,6 +373,7 @@ class TempoApp(Adw.Application):
                 self.sidebar.append(b)
                 if name == self.page: b.set_active(True)
             self.scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+            self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             self.setup_overlay()
             self.root.append(self.overlay)
             self.scroll.get_hadjustment().connect("notify::page-size", self.resize_lists)
@@ -463,6 +474,10 @@ class TempoApp(Adw.Application):
         return True
 
     def theme_changed(self, *_):
+        setup = getattr(self, "setup_window", None)
+        if setup:
+            if self.style.get_dark(): setup.add_css_class("dark")
+            else: setup.remove_css_class("dark")
         if self.window and hasattr(self, "root"):
             if self.style.get_dark():
                 self.root.add_css_class("dark")
@@ -525,7 +540,15 @@ class TempoApp(Adw.Application):
         body = box(True, 20)
         body.add_css_class("content")
         self.scroll.set_child(body)
-        body.append(label(self.page, "title"))
+        if self.page == "Device sync":
+            heading = box(False)
+            heading.append(expand(label(self.page, "title")))
+            self.sync_status = label("", "muted")
+            heading.append(self.sync_status)
+            body.append(heading)
+            self.update_sync_status()
+        else:
+            body.append(label(self.page, "title"))
         if self.page == "Weekly insights": self.weekly_report(body)
         elif self.page in ("Today", "History"): self.report(body)
         elif self.page == "Applications": self.applications(body)
@@ -922,6 +945,18 @@ class TempoApp(Adw.Application):
     def save_ui(self):
         private_write(ROOT / "ui.json", self.settings)
 
+    def update_sync_status(self):
+        if self.page != "Device sync" or not hasattr(self, "sync_status"):
+            return False
+        timestamp = self.server.last_success()
+        if timestamp is not None:
+            when = dt.datetime.fromtimestamp(timestamp)
+            text = "Last synced " + when.strftime("%I:%M %p").lstrip("0")
+        else:
+            text = "Waiting to sync" if self.server.peers else "Not paired"
+        self.sync_status.set_text(text)
+        return False
+
     def sync_page(self, body):
         body.append(label("Choose how your Mac connects to this Ubuntu device.", "muted"))
         transport = self.settings.get("syncTransport", "local")
@@ -1085,12 +1120,15 @@ class TempoApp(Adw.Application):
             return
         window = Adw.ApplicationWindow(application=self, title="Welcome to TempoLens")
         self.setup_window = window
-        window.set_default_size(620, 440)
+        window.add_css_class("root")
+        window.add_css_class("welcome")
+        self.theme_changed()
+        window.set_default_size(620, 400)
         content = box(True, 18)
         for setter in (content.set_margin_top, content.set_margin_bottom,
                        content.set_margin_start, content.set_margin_end): setter(32)
         content.append(label("Welcome to TempoLens", "title"))
-        description = label("Set up notifications before opening the dashboard.", "muted")
+        description = label("Weekly notifications are optional. You can change them later in Settings.", "muted")
         description.set_wrap(True)
         content.append(description)
         panel = card()
@@ -1117,16 +1155,16 @@ class TempoApp(Adw.Application):
                 child = nxt
             if status is True:
                 permission_actions.append(label("Granted", "muted"))
-                permission_actions.append(button("Continue", enable))
+                permission_actions.append(button("Continue", enable, "setup-action"))
             else:
-                permission_actions.append(button("Open Notification Settings", self.open_notification_settings))
+                permission_actions.append(button("Open Notification Settings", self.open_notification_settings, "setup-action"))
                 if status is None:
                     permission_actions.append(button("Continue with weekly insights", enable))
             return True
         update_permission()
         self.setup_permission_timer = GLib.timeout_add_seconds(2, update_permission)
         content.append(panel)
-        content.append(expand(box(True)))
+        content.append(Gtk.Box(vexpand=True))
         footer = box(False)
         footer.append(expand(box(False)))
         footer.append(button("Skip for now", self.finish_permission_setup))

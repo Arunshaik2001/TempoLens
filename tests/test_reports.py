@@ -44,7 +44,7 @@ class DeviceReports(unittest.TestCase):
             self.assertEqual(remote.get_label_widget().get_text(), 'Laptop · Mac')
             for section, platform in [(local, 'Ubuntu'), (remote, 'Mac')]:
                 for panel, kind in zip(section.get_child(), ['app','site'], strict=True):
-                    row = list(panel)[1]
+                    row = list(panel)[1].get_first_child()
                     self.assertEqual(list(row)[1].get_first_child().get_text(), platform+kind)
             local.set_expanded(False)
             remote.set_expanded(True)

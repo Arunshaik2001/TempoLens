@@ -42,8 +42,14 @@ class Browser(unittest.TestCase):
         manifest = json.loads((ROOT/'shared/browser-extension/manifest.json').read_text())
         digest = hashlib.sha256(base64.b64decode(manifest['key'])).hexdigest()[:32]
         ident = ''.join(chr(97+int(c, 16)) for c in digest)
-        for path in [UBUNTU/'install.py', UBUNTU/'repair-browser.py', ROOT/'apps/macos/Sources/Tracker.swift']:
-            self.assertIn(ident, path.read_text(), str(path))
+        from extension_ids import allowed_origins
+        config = ROOT / 'shared/store-extension-id.txt'
+        origins = allowed_origins(config)
+        self.assertIn(f'chrome-extension://{ident}/', origins)
+        store_id = config.read_text().strip() if config.exists() else ''
+        if store_id:
+            self.assertIn(f'chrome-extension://{store_id}/', origins)
+        self.assertIn(ident, (ROOT/'apps/macos/Sources/Tracker.swift').read_text())
 
     def test_native_host(self):
         for snap in (False, True):

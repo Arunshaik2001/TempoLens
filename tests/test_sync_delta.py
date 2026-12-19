@@ -65,6 +65,22 @@ class SyncTests(unittest.TestCase):
         conn.close()
         return status, result
 
+    def test_last_sync(self):
+        self.assertIsNone(self.server.last_success())
+        self.assertEqual(self.send("a", reset=True)[0], 200)
+        self.server.stop()
+        first = self.server.last_success()
+        self.assertIsNotNone(first)
+        self.start()
+        self.assertEqual(self.server.last_success(), first)
+        self.assertEqual(self.send("b", base="invalid")[0], 409)
+        self.assertEqual(self.server.last_success(), first)
+        self.assertEqual(self.send("a", base="a")[0], 200)
+        self.server.stop()
+        self.assertGreater(self.server.last_success(), first)
+        self.server.forget(self.ident)
+        self.assertIsNone(self.server.last_success())
+
     def test_delta_recovery_and_restart(self):
         png = base64.b64encode(bytes.fromhex("89504e470d0a1a0a") + b"test").decode()
         status, first = self.send("a", reset=True, buckets={"one": bucket(20)}, icons={"example.com": png})

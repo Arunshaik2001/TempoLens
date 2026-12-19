@@ -15,6 +15,7 @@ import sqlite3
 import ssl
 import subprocess
 import threading
+import time
 import uuid
 
 PORT = 47832
@@ -85,6 +86,26 @@ class SyncServer:
         legacy = json.loads(self.peer_file.read_text()) if self.peer_file.exists() else {}
         self.peer_store = PeerStore(self.root / "sync-peers.sqlite", legacy)
         self.peers = self.peer_store.load()
+        self.sync_times = self.peer_store.sync_times()
+        self.on_sync = None
+
+    def record_success(self, ident):
+        with self.lock:
+            if ident not in self.peers:
+                return
+            completed = time.time()
+            self.sync_times[ident] = completed
+            try:
+                self.peer_store.record_sync(ident, completed)
+            except sqlite3.Error:
+                # The response was already sent. Keep the session timestamp.
+                pass
+        if self.on_sync:
+            self.on_sync()
+
+    def last_success(self):
+        with self.lock:
+            return max(self.sync_times.values(), default=None)
 
     def start(self, transport="local", tail_ip=None, vpn_host=None, vpn_peer=None):
         if self.server:
@@ -175,6 +196,7 @@ class SyncServer:
                         self.send_header("Content-Length", str(len(body)))
                         self.end_headers()
                         self.wfile.write(body)
+                        parent.record_success(ident)
                         return
                     device = message["device"]
                     device["id"] = str(uuid.UUID(device["id"])).lower()
@@ -209,6 +231,7 @@ class SyncServer:
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
                     self.wfile.write(body)
+                    parent.record_success(device["id"])
                 except sqlite3.Error:
                     try: self.send_error(500)
                     except OSError: pass
@@ -240,6 +263,7 @@ class SyncServer:
     def forget(self, ident):
         with self.lock:
             self.peers.pop(ident, None)
+            self.sync_times.pop(ident, None)
             self.peer_store.forget(ident)
 
     def stop(self):
