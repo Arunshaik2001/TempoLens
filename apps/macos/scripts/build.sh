@@ -20,6 +20,7 @@ swiftc -O "$project_dir/Sources/Host.swift" -o "$contents/Resources/bin/tempolen
 swiftc -O -parse-as-library "$project_dir/Sources/Tracker.swift" "$project_dir/Sources/Sync.swift" "$project_dir/Sources/SyncDelta.swift" "$project_dir/Sources/WeeklyInsights.swift" "$project_dir/Sources/WeeklyAggregation.swift" "$project_dir/Sources/DeltaStore.swift" "$project_dir/Sources/Design.swift" "$project_dir/Sources/Views.swift" "$project_dir/Sources/App.swift" -framework SwiftUI -framework AppKit -o "$contents/MacOS/TempoLens"
 rm -rf "$contents/Resources/extension"
 cp -R "$extension_dir" "$contents/Resources/extension"
+cp "$extension_dir/../store-extension-id.txt" "$contents/Resources/store-extension-id.txt"
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

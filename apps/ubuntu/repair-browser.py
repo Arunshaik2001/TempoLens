@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import time
+from extension_ids import allowed_origins
 
 data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
 config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
@@ -16,7 +17,7 @@ if not host.is_file() or not (extension / "manifest.json").is_file():
 host.chmod(0o755)
 manifest = {"name": "com.tempolens.host", "description": "TempoLens local activity bridge",
             "path": str(host), "type": "stdio",
-            "allowed_origins": ["chrome-extension://ilmlaehcdoebbjnoebdehhcbfckbhjpb/"]}
+            "allowed_origins": allowed_origins(root / "app/store-extension-id.txt")}
 for browser in ("BraveSoftware/Brave-Browser", "google-chrome"):
     folder = config / browser / "NativeMessagingHosts"
     folder.mkdir(parents=True, exist_ok=True)
