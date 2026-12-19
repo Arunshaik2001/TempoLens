@@ -654,6 +654,38 @@ class TempoApp(Adw.Application):
             body.append(self.report_columns(buckets))
         body.append(label("Website time is included in browser app time. Background times can overlap.", "muted"))
 
+    def limited_list(self, parent, items, key, make_item):
+        """Keep long lists compact and reveal the remainder on demand."""
+        if not hasattr(self, "expanded_lists"): self.expanded_lists = set()
+        for item in items[:10]: parent.append(make_item(item))
+        if len(items) <= 10: return
+        extra = box(True, 8)
+        reveal = Gtk.Revealer()
+        reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        reveal.set_transition_duration(460)
+        reveal.set_child(extra)
+        loaded = False
+        def update(expanded):
+            nonlocal loaded
+            if expanded and not loaded:
+                for item in items[10:]: extra.append(make_item(item))
+                loaded = True
+            reveal.set_reveal_child(expanded)
+        toggle = Gtk.ToggleButton()
+        toggle.add_css_class("segment")
+        def changed(widget):
+            expanded = widget.get_active()
+            if expanded: self.expanded_lists.add(key)
+            else: self.expanded_lists.discard(key)
+            widget.set_label("Show less" if expanded else f"Show more · {len(items)}")
+            update(expanded)
+        toggle.set_active(key in self.expanded_lists)
+        toggle.set_label("Show less" if toggle.get_active() else f"Show more · {len(items)}")
+        update(toggle.get_active())
+        toggle.connect("toggled", changed)
+        parent.append(reveal)
+        parent.append(toggle)
+
     def report_columns(self, buckets):
         columns = box(self.compact_lists, 16)
         columns.set_homogeneous(not self.compact_lists)
@@ -664,14 +696,17 @@ class TempoApp(Adw.Application):
             panel.append(label(title, "heading"))
             if not rows: panel.append(label("No activity yet", "muted"))
             maximum = max((r["total"] for r in rows), default=1)
-            for row in rows:
-                panel.append(self.row(row, with_mode=False))
+            def make_rank(row, maximum=maximum):
+                block = box(True, 6)
+                block.append(self.row(row, with_mode=False))
                 progress = Gtk.ProgressBar()
-                progress.set_size_request(-1, 18)
-                fraction = min(1, row["total"] / maximum)
+                progress.set_size_request(-1, 12)
+                fraction = min(1, row["total"] / max(1, maximum))
                 progress.set_fraction(fraction)
                 self.bar_targets.append((progress, fraction))
-                panel.append(progress)
+                block.append(progress)
+                return block
+            self.limited_list(panel, rows, self.page + ":rank:" + title, make_rank)
             columns.append(panel)
         return columns
 
@@ -790,11 +825,12 @@ class TempoApp(Adw.Application):
         body.append(search)
         listbox = box(True, 8)
 
-        def append_rows(parent, rows):
-            for row in rows:
+        def append_rows(parent, rows, key):
+            def make_item(row):
                 item = self.row(row, True)
                 item.add_css_class("activity-row")
-                parent.append(item)
+                return item
+            self.limited_list(parent, rows, "applications:" + self.kind + ":" + key, make_item)
 
         def fill():
             child = listbox.get_first_child()
@@ -825,11 +861,11 @@ class TempoApp(Adw.Application):
                     section.connect("notify::expanded", expanded)
                     content = box(True, 0)
                     content.set_margin_top(6)
-                    append_rows(content, rows)
+                    append_rows(content, rows, ident)
                     section.set_child(content)
                     listbox.append(section)
             else:
-                append_rows(listbox, matching(buckets))
+                append_rows(listbox, matching(buckets), "all")
             if not listbox.get_first_child():
                 listbox.append(label("No matching applications or websites", "muted"))
         def changed(w):
@@ -1065,12 +1101,21 @@ class TempoApp(Adw.Application):
         for title, key in (("Applications", "apps"), ("Websites", "sites")):
             panel = card()
             panel.append(label(title, "heading"))
-            for i, (name, seconds) in enumerate(current[key], 1):
-                line = box(False)
-                line.append(expand(label(f"{i}. {name}")))
-                line.append(label(duration(seconds), "muted"))
-                panel.append(line)
-            if not current[key]: panel.append(label("No activity recorded.", "muted"))
+            entries = list(enumerate(current[key], 1))
+            maximum = max((seconds for _, seconds in current[key]), default=1)
+            def make_week_rank(entry, kind=key, maximum=maximum):
+                index, (name, seconds) = entry
+                ident = current["app_ids"].get(name, name) if kind == "apps" else name
+                row = dict(kind="app" if kind == "apps" else "site", ids=[ident], name=name,
+                           system=False, foreground=seconds, background=0, total=seconds)
+                block = box(True, 6)
+                block.append(self.row(row, False))
+                bar = Gtk.ProgressBar()
+                bar.set_fraction(min(1, seconds / max(1, maximum)))
+                block.append(bar)
+                return block
+            self.limited_list(panel, entries, "weekly:" + key, make_week_rank)
+            if not entries: panel.append(label("No activity recorded.", "muted"))
             body.append(panel)
         body.append(label("Website time is included in browser time. Device times are summed. Background time is excluded. Visit counts are unavailable. Offline devices may have incomplete data.", "muted"))
 
