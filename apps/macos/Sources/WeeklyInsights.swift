@@ -1,0 +1,59 @@
+import Foundation
+import UserNotifications
+import SwiftUI
+
+final class WeeklyRoute: ObservableObject {
+    static let shared = WeeklyRoute()
+    @Published var weekKey: String?
+}
+extension Tracker {
+    func setWeeklyNotifications(_ enabled: Bool) {
+        guard enabled else {
+            UserDefaults.standard.set(false, forKey: "weeklyEnabled")
+            NotificationCenter.default.post(name: .weeklySettingsChanged, object: nil)
+            return
+        }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            DispatchQueue.main.async {
+                UserDefaults.standard.set(granted, forKey: "weeklyEnabled")
+                NotificationCenter.default.post(name: .weeklySettingsChanged, object: nil)
+                if granted { self.checkWeeklyNotification() }
+            }
+        }
+    }
+    func checkWeeklyNotification() {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: "weeklyEnabled") else { return }
+        let week = WeekRange(containing: Date()).previous
+        let summary = WeekSummary.aggregate(reportBuckets, week: week, overrides: state.systemOverrides)
+        guard WeeklyDelivery.due(now: Date(), last: defaults.string(forKey: "weeklyLast"),
+                                 enabled: true, hasData: summary.hasData) != nil else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            DispatchQueue.main.async {
+                guard [.authorized, .provisional].contains(settings.authorizationStatus),
+                      defaults.bool(forKey: "weeklyEnabled"),
+                      defaults.string(forKey: "weeklyLast") != week.key else { return }
+                let content = UNMutableNotificationContent()
+                content.title = "TempoLens weekly insights"
+                let apps = summary.apps.prefix(3).map { $0.name + " " + WeeklyDelivery.duration($0.seconds) }.joined(separator: ", ")
+                let sites = summary.sites.prefix(3).map { $0.name + " " + WeeklyDelivery.duration($0.seconds) }.joined(separator: ", ")
+                content.body = "\(WeeklyDelivery.duration(summary.total)) foreground · Apps: \(apps.isEmpty ? "None" : apps) · Sites: \(sites.isEmpty ? "None" : sites)"
+                content.userInfo = ["week": week.key]
+                let request = UNNotificationRequest(identifier: "weekly-" + week.key, content: content, trigger: nil)
+                // Reserve the week before submitting to prevent overlapping checks.
+                defaults.set(week.key, forKey: "weeklyLast")
+                center.add(request) { error in
+                    if error != nil {
+                        DispatchQueue.main.async {
+                            if defaults.string(forKey: "weeklyLast") == week.key { defaults.removeObject(forKey: "weeklyLast") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+extension Notification.Name {
+    static let weeklySettingsChanged = Notification.Name("TempoLens.weeklySettingsChanged")
+}
