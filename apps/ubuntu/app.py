@@ -321,6 +321,9 @@ class TempoApp(Adw.Application):
         if self.background_start:
             self.background_start = False
             return
+        if not self.settings.get("notificationOnboardingComplete"):
+            self.show_permission_setup()
+            return
         if not self.window:
             self.window = Adw.ApplicationWindow(application=self, title="TempoLens")
             self.window.set_default_size(1060, 740)
@@ -471,14 +474,17 @@ class TempoApp(Adw.Application):
         self.style.set_color_scheme(schemes.get(self.theme, Adw.ColorScheme.DEFAULT))
 
     def navigate(self, widget, name):
-        if not widget.get_active(): return
+        if not widget.get_active() or self.page == name: return
         self.page = name
         self.search = ""
+        if name == "Weekly insights": self.week_date = weekly.week_start(dt.date.today())
         if hasattr(self, "scroll"): self.render()
 
     def refresh(self):
         if self.tip_owner is not None: return True
         if self.window and self.window.get_visible():
+            if self.page == "Settings" and hasattr(self, "permission_status_label"):
+                self.permission_status_label.set_text(self.notification_status_text())
             if self.page in ("Today", "History"):
                 adjustment = self.scroll.get_vadjustment()
                 position = adjustment.get_value()
@@ -1045,6 +1051,104 @@ class TempoApp(Adw.Application):
             self.save_ui()
             self.render()
 
+    def open_notification_settings(self, *_):
+        # Sending a notification registers the desktop application with GNOME.
+        notice = Gio.Notification.new("TempoLens notifications")
+        notice.set_body("Weekly insights can appear here when enabled in TempoLens Settings.")
+        self.send_notification("notification-setup", notice)
+        try:
+            subprocess.Popen(["gnome-control-center", "notifications"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            self.notification_setup_error = "Open your desktop notification settings to allow TempoLens."
+
+    def notification_permission(self):
+        source = Gio.SettingsSchemaSource.get_default()
+        if not source: return None
+        parent = source.lookup("org.gnome.desktop.notifications", True)
+        app = source.lookup("org.gnome.desktop.notifications.application", True)
+        if not parent or not app or not parent.has_key("application-children") or not app.has_key("enable"):
+            return None
+        settings = Gio.Settings.new_full(parent, None, None)
+        key = "local-tempolens-desktop"
+        if key not in settings.get_strv("application-children"): return False
+        child = Gio.Settings.new_full(app, None, "/org/gnome/desktop/notifications/application/" + key + "/")
+        return child.get_boolean("enable")
+
+    def notification_status_text(self):
+        status = self.notification_permission()
+        return "Permission granted" if status is True else (
+            "Permission denied or not configured" if status is False else "Permission status unavailable")
+
+    def show_permission_setup(self):
+        if getattr(self, "setup_window", None):
+            self.setup_window.present()
+            return
+        window = Adw.ApplicationWindow(application=self, title="Welcome to TempoLens")
+        self.setup_window = window
+        window.set_default_size(620, 440)
+        content = box(True, 18)
+        for setter in (content.set_margin_top, content.set_margin_bottom,
+                       content.set_margin_start, content.set_margin_end): setter(32)
+        content.append(label("Welcome to TempoLens", "title"))
+        description = label("Set up notifications before opening the dashboard.", "muted")
+        description.set_wrap(True)
+        content.append(description)
+        panel = card()
+        panel.append(label("Weekly insight notifications", "heading"))
+        detail = label("Allow notifications and sounds in your desktop settings to receive weekly summaries.", "muted")
+        detail.set_wrap(True)
+        panel.append(detail)
+        permission_actions = box(True, 8)
+        panel.append(permission_actions)
+        last_status = object()
+        def enable():
+            self.settings["weeklyEnabled"] = True
+            self.finish_permission_setup()
+            self.check_weekly()
+        def update_permission():
+            nonlocal last_status
+            status = self.notification_permission()
+            if status == last_status: return True
+            last_status = status
+            child = permission_actions.get_first_child()
+            while child:
+                nxt = child.get_next_sibling()
+                permission_actions.remove(child)
+                child = nxt
+            if status is True:
+                permission_actions.append(label("Granted", "muted"))
+                permission_actions.append(button("Continue", enable))
+            else:
+                permission_actions.append(button("Open Notification Settings", self.open_notification_settings))
+                if status is None:
+                    permission_actions.append(button("Continue with weekly insights", enable))
+            return True
+        update_permission()
+        self.setup_permission_timer = GLib.timeout_add_seconds(2, update_permission)
+        content.append(panel)
+        content.append(expand(box(True)))
+        footer = box(False)
+        footer.append(expand(box(False)))
+        footer.append(button("Skip for now", self.finish_permission_setup))
+        content.append(footer)
+        window.set_content(content)
+        def closed(*_):
+            self.finish_permission_setup()
+            return True
+        window.connect("close-request", closed)
+        window.present()
+
+    def finish_permission_setup(self):
+        if getattr(self, "setup_permission_timer", 0):
+            GLib.source_remove(self.setup_permission_timer)
+            self.setup_permission_timer = 0
+        self.settings["notificationOnboardingComplete"] = True
+        self.save_ui()
+        window = self.setup_window
+        self.setup_window = None
+        window.destroy()
+        self.do_activate()
+
     def weekly_data(self, start):
         return weekly.aggregate(self.buckets(), start, self.tracker.state["systemOverrides"])
 
@@ -1077,7 +1181,7 @@ class TempoApp(Adw.Application):
     def weekly_report(self, body):
         self.device_controls(body, show_merge=False)
         if not hasattr(self, "week_date"):
-            self.week_date = weekly.week_start(dt.date.today()) - dt.timedelta(days=7)
+            self.week_date = weekly.week_start(dt.date.today())
         start = self.week_date
         current = self.weekly_data(start)
         prior = self.weekly_data(start - dt.timedelta(days=7))
@@ -1121,6 +1225,9 @@ class TempoApp(Adw.Application):
 
     def settings_page(self, body):
         panel = card()
+        panel.append(label("Notifications", "heading"))
+        self.permission_status_label = label(self.notification_status_text(), "muted")
+        panel.append(self.permission_status_label)
         line = box(False)
         line.append(expand(label("Weekly insight notifications")))
         toggle = SmoothSwitch(active=self.settings.get("weeklyEnabled", False))
@@ -1133,7 +1240,10 @@ class TempoApp(Adw.Application):
         toggle.connect("notify::active", weekly_toggle)
         line.append(toggle)
         panel.append(line)
-        panel.append(label("Desktop notification permission is managed by your desktop settings.", "muted"))
+        explanation = label("Weekly summaries require notification permission and the weekly switch. Delivery resumes when TempoLens runs after a missed week.", "muted")
+        explanation.set_wrap(True)
+        panel.append(explanation)
+        panel.append(button("Open Notification Settings", self.open_notification_settings))
         body.append(panel)
         panel = card()
         panel.append(label("Appearance", "heading"))
