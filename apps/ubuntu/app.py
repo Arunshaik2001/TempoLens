@@ -94,6 +94,72 @@ def ease_motion(t):
 def animations_enabled():
     return Gtk.Settings.get_default().get_property("gtk-enable-animations")
 
+class AmbientCanvas(Gtk.DrawingArea):
+    # Move small cached gradients behind the dashboard instead of recalculating
+    # full-window gradients or refreshing the activity rows on every frame.
+    lights = (
+        ((.15, .04), (.57, .36), 14, (.39, .28, .80), (.73, .65, 1)),
+        ((.90, .87), (.46, .65), 19, (.25, .50, .96), (.37, .61, 1)),
+        ((.93, .16), (.54, -.08), 11, (.96, .39, .68), (.96, .39, .68)),
+    )
+
+    def __init__(self, window, style):
+        super().__init__(can_target=False, hexpand=True, vexpand=True)
+        self.window, self.style = window, style
+        self.timer = 0
+        self.elapsed = 0.0
+        self.set_draw_func(self.draw_lights)
+        window.connect("notify::is-active", self.update_motion)
+        self.connect("map", self.update_motion)
+        self.connect("unmap", self.update_motion)
+
+    def update_motion(self, *_):
+        moving = (self.get_mapped() and self.window.is_active() and animations_enabled()
+                  and not self.style.get_high_contrast())
+        if moving and not self.timer:
+            self.last = GLib.get_monotonic_time()
+            self.timer = GLib.timeout_add(66, self.advance)
+        elif not moving and self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        self.queue_draw()
+
+    def advance(self):
+        now = GLib.get_monotonic_time()
+        self.elapsed += min(.15, (now - self.last) / 1_000_000)
+        self.last = now
+        self.queue_draw()
+        return True
+
+    @staticmethod
+    @lru_cache(maxsize=6)
+    def glow(rgb):
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 256, 256)
+        ctx = cairo.Context(surface)
+        gradient = cairo.RadialGradient(128, 128, 0, 128, 128, 128)
+        for stop, alpha in ((0, 1), (.5, .56), (1, 0)):
+            gradient.add_color_stop_rgba(stop, *rgb, alpha)
+        ctx.set_source(gradient)
+        ctx.paint()
+        return surface
+
+    def draw_lights(self, _, cr, width, height):
+        if self.style.get_high_contrast():
+            return
+        dark = self.style.get_dark()
+        radius = min(800, max(width, height) * .54)
+        strengths = (.27, .23, .17) if dark else (.28, .21, .16)
+        for (start, end, seconds, light, night), strength in zip(self.lights, strengths):
+            t = (1 - math.cos(math.pi * self.elapsed / seconds)) / 2
+            x, y = (a + (b - a) * t for a, b in zip(start, end))
+            cr.save()
+            cr.translate(x * width - radius, y * height - radius)
+            cr.scale(radius / 128, radius / 128)
+            cr.set_source_surface(self.glow(night if dark else light), 0, 0)
+            cr.paint_with_alpha(strength)
+            cr.restore()
+
+
 class SmoothSwitch(Gtk.ToggleButton):
     """Keyboard-operable switch with an interruptible, frame-clock animation."""
     def __init__(self, active=False, **kwargs):
@@ -178,15 +244,6 @@ window, .root { background: #f5f5fa; color: #252638; }
 .welcome.dark button.setup-action { background: #b6a5ff; color: #211741; }
 .welcome.dark button.setup-action:hover { background: #c9bcff; }
 .root.dark { background: #11131b; color: #edf0fa; }
-/* Keep the canvas opaque. Translucent surfaces blend with the app palette. */
-.root {
-    background-image: radial-gradient(ellipse at left top, alpha(#8966f5,0.25), transparent 62%),
-                      radial-gradient(ellipse at right bottom, alpha(#538ffa,0.18), transparent 58%);
-}
-.root.dark {
-    background-image: radial-gradient(ellipse at left top, alpha(#8162df,0.30), transparent 62%),
-                      radial-gradient(ellipse at right bottom, alpha(#407ac9,0.20), transparent 58%);
-}
 .sidebar, .card, .activity-row, .segments, .hero {
     background: linear-gradient(to bottom right, alpha(white,0.92), alpha(white,0.60));
     border: 1px solid alpha(white,0.86);
@@ -275,8 +332,6 @@ window.tempo-night headerbar { background: #131926; color: #edf2ff; box-shadow: 
 /* Dark appearance: opaque navigation, raised panels and inset controls. */
 .root.dark:not(.contrast) {
     color: #f3f5fc; background-color: #0c101a;
-    background-image: radial-gradient(ellipse at left top, alpha(#6552b6,0.19), transparent 58%),
-                      radial-gradient(ellipse at right bottom, alpha(#286ca4,0.13), transparent 55%);
 }
 .dark:not(.contrast) .sidebar {
     background: linear-gradient(to bottom, #191d30, #121725);
@@ -498,7 +553,12 @@ class TempoApp(Adw.Application):
             header = Adw.HeaderBar()
             header.set_title_widget(Adw.WindowTitle.new("TempoLens", "Activity monitor"))
             outer.append(header)
-            self.root = box(False, 0)
+            self.root = Gtk.Overlay(hexpand=True, vexpand=True)
+            self.ambience = AmbientCanvas(self.window, self.style)
+            self.root.set_child(self.ambience)
+            dashboard = box(False, 0)
+            self.root.add_overlay(dashboard)
+            self.root.set_measure_overlay(dashboard, True)
             self.root.add_css_class("root")
             outer.append(expand(self.root))
             self.window.set_content(outer)
@@ -507,7 +567,7 @@ class TempoApp(Adw.Application):
             self.sidebar.add_css_class("sidebar")
             self.sidebar.set_hexpand(False)
             self.sidebar.set_size_request(200, -1)
-            self.root.append(self.sidebar)
+            dashboard.append(self.sidebar)
             brand = box(True, 3)
             brand.set_margin_bottom(24)
             identity = box(False, 6)
@@ -548,7 +608,7 @@ class TempoApp(Adw.Application):
             self.scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
             self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             self.setup_overlay()
-            self.root.append(self.overlay)
+            dashboard.append(self.overlay)
             self.scroll.get_hadjustment().connect("notify::page-size", self.resize_lists)
             self.render()
         self.window.present()
@@ -681,6 +741,8 @@ class TempoApp(Adw.Application):
             else:
                 self.window.remove_css_class("tempo-night")
                 self.root.remove_css_class("dark")
+
+            self.ambience.update_motion()
 
         for surface in (setup, getattr(self, "root", None)):
             if surface is None: continue
