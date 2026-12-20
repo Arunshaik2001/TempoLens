@@ -471,7 +471,7 @@ final class Tracker: ObservableObject {
             syncNow()
         }
     }
-    func rows(for day: String?, includeHidden: Bool = false, includeRemote: Bool = false) -> [ActivityRow] {
+    func rows(for day: String?, includeHidden: Bool = false, includeRemote: Bool = false, reportTime: ReportTime? = nil) -> [ActivityRow] {
         let all = includeRemote && reportDevice == "all" && !remoteDevices.isEmpty
         var sources: [(String, String, [Bucket])] = []
         if !includeRemote || reportDevice == "local" || reportDevice == "all" {
@@ -526,18 +526,19 @@ final class Tracker: ObservableObject {
                 if result[group]?.keys.contains(key) == false { result[group]?.keys.append(key) }
                 result[group]?.foreground += b.foreground
                 result[group]?.background += b.background
-                result[group]?.summed += timing.seconds(b.foreground, b.background)
+                result[group]?.summed += reportTime?.seconds(b.foreground, b.background) ?? timing.seconds(b.foreground, b.background)
             }
         }
         return result.values.sorted { $0.total == $1.total ? $0.name < $1.name : $0.total > $1.total }
     }
-    func foregroundTotal(_ day: String) -> Double {
-        reportBuckets.filter { $0.day == day && $0.kind == "app" && !(state.systemOverrides[$0.id] ?? $0.system) }.reduce(0) { $0 + $1.foreground }
+    func activityTotal(_ day: String, time: ReportTime) -> Double {
+        reportBuckets.filter { $0.day == day && $0.kind == "app" && !(state.systemOverrides[$0.id] ?? $0.system) }
+            .reduce(0) { $0 + time.seconds($1.foreground, $1.background) }
     }
-    func hourly(_ day: String) -> [Double] {
+    func hourly(_ day: String, time: ReportTime) -> [Double] {
         var hours = Array(repeating: 0.0, count: 24)
         for b in reportBuckets where b.day == day && b.kind == "app" && !(state.systemOverrides[b.id] ?? b.system) {
-            hours[b.hour] += b.foreground
+            hours[b.hour] += time.seconds(b.foreground, b.background)
         }
         return hours
     }

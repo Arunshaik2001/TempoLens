@@ -1,5 +1,17 @@
 import Foundation
 
+enum ReportTime: String, CaseIterable, Identifiable {
+    case foreground = "Foreground time", background = "Background time", both = "Both"
+    var id: String { rawValue }
+    func seconds(_ foreground: Double, _ background: Double) -> Double {
+        switch self {
+        case .foreground: return foreground
+        case .background: return background
+        case .both: return foreground + background
+        }
+    }
+}
+
 struct WeekRange {
     let start: Date
     let end: Date
@@ -33,7 +45,7 @@ struct WeekSummary {
     var apps: [WeekRank] = []
     var sites: [WeekRank] = []
     var hasData = false
-    static func aggregate(_ buckets: [Bucket], week: WeekRange, overrides: [String: Bool] = [:]) -> WeekSummary {
+    static func aggregate(_ buckets: [Bucket], week: WeekRange, overrides: [String: Bool] = [:], time: ReportTime = .foreground) -> WeekSummary {
         let end = WeekRange(containing: week.end).key
         var result = WeekSummary()
         var apps: [String: WeekRank] = [:], sites: [String: WeekRank] = [:]
@@ -41,15 +53,15 @@ struct WeekSummary {
             result.hasData = true
             if b.kind == "app" {
                 if overrides[b.id] ?? b.system { continue }
-                result.total += b.foreground
+                result.total += time.seconds(b.foreground, b.background)
                 var r = apps[b.id] ?? WeekRank(id: b.id, name: b.name, seconds: 0)
-                r.seconds += b.foreground
+                r.seconds += time.seconds(b.foreground, b.background)
                 apps[b.id] = r
             } else if b.kind == "site" {
                 let domain = b.id.lowercased()
                 guard !domain.isEmpty, domain.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == ":" }) else { continue }
                 var r = sites[domain] ?? WeekRank(id: domain, name: domain, seconds: 0)
-                r.seconds += b.foreground
+                r.seconds += time.seconds(b.foreground, b.background)
                 sites[domain] = r
             }
         }

@@ -601,6 +601,22 @@ class TempoApp(Adw.Application):
             line.append(toggle)
         body.append(line)
 
+    def report_time_control(self):
+        selections = self.settings.setdefault("reportTimes", {})
+        mode = selections.get(self.page, "foreground")
+        if mode not in weekly.TIME_MODES: mode = "foreground"
+        picker = Gtk.DropDown.new_from_strings(list(weekly.TIME_LABELS))
+        picker.set_selected(weekly.TIME_MODES.index(mode))
+        picker.set_tooltip_text("Choose the time shown in this report")
+        def change(widget, _):
+            index = widget.get_selected()
+            if index >= len(weekly.TIME_MODES): return
+            selections[self.page] = weekly.TIME_MODES[index]
+            self.save_ui()
+            self.render()
+        picker.connect("notify::selected", change)
+        return mode, picker
+
     def report(self, body):
         self.device_controls(body)
         devices = self.devices()
@@ -614,13 +630,15 @@ class TempoApp(Adw.Application):
             body.append(nav)
             day = self.report_date.isoformat()
         buckets = [b for b in self.buckets() if b["day"] == day]
-        foreground = [b for b in buckets if b["kind"] == "app" and not b["system"]]
-        total = sum(b["foreground"] for b in foreground)
-        hours = [sum(b["foreground"] for b in foreground if b["hour"] == h) for h in range(24)]
+        time_mode, time_picker = self.report_time_control()
+        apps = [b for b in buckets if b["kind"] == "app" and
+                not self.tracker.state["systemOverrides"].get(b["id"], b["system"])]
+        total = sum(weekly.time_seconds(b, time_mode) for b in apps)
+        hours = [sum(weekly.time_seconds(b, time_mode) for b in apps if b["hour"] == h) for h in range(24)]
         hero = box(False, 24)
         hero.add_css_class("hero")
         info = box(True, 4)
-        info.append(label("FOREGROUND TIME", "eyebrow"))
+        info.append(time_picker)
         info.append(label(duration(total), "metric"))
         info.append(label("Combined device time" if self.scope == "all" and len(devices) > 1 else "Daily activity", "muted"))
         hero.append(info)
@@ -675,12 +693,12 @@ class TempoApp(Adw.Application):
 
                 section.connect("notify::expanded", remember)
                 items = [dict(b, _label="") for b in buckets if b["_device"] == key]
-                rankings = self.report_columns(items)
+                rankings = self.report_columns(items, time_mode)
                 rankings.set_margin_top(12)
                 section.set_child(rankings)
                 body.append(section)
         else:
-            body.append(self.report_columns(buckets))
+            body.append(self.report_columns(buckets, time_mode))
         body.append(label("Website time is included in browser app time. Background times can overlap.", "muted"))
 
     def limited_list(self, parent, items, key, make_item):
@@ -715,11 +733,11 @@ class TempoApp(Adw.Application):
         parent.append(reveal)
         parent.append(toggle)
 
-    def report_columns(self, buckets):
+    def report_columns(self, buckets, time_mode):
         columns = box(self.compact_lists, 16)
         columns.set_homogeneous(not self.compact_lists)
         for kind, title in (("app", "Applications"), ("site", "Websites")):
-            rows = self.aggregate(buckets, kind, visible=True)
+            rows = self.aggregate(buckets, kind, visible=True, time_mode=time_mode)
             panel = card()
             panel.set_valign(Gtk.Align.START)
             panel.append(label(title, "heading"))
@@ -727,7 +745,7 @@ class TempoApp(Adw.Application):
             maximum = max((r["total"] for r in rows), default=1)
             def make_rank(row, maximum=maximum):
                 block = box(True, 6)
-                block.append(self.row(row, with_mode=False))
+                block.append(self.row(row, with_mode=False, time_mode=time_mode))
                 progress = Gtk.ProgressBar()
                 progress.set_size_request(-1, 12)
                 fraction = min(1, row["total"] / max(1, maximum))
@@ -750,11 +768,11 @@ class TempoApp(Adw.Application):
             self.report_date = target
             self.render()
 
-    def aggregate(self, buckets, kind, visible=False):
+    def aggregate(self, buckets, kind, visible=False, time_mode=None):
         return aggregate_rows(buckets, kind, self.tracker.state,
-            self.scope == "all" and self.settings.get("mergeDevices", True), visible)
+            self.scope == "all" and self.settings.get("mergeDevices", True), visible, time_mode)
 
-    def row(self, row, with_mode):
+    def row(self, row, with_mode, time_mode=None):
         line = box(False, 12)
         icon = Gtk.Image(pixel_size=32)
         ids = list(row["ids"])
@@ -792,9 +810,10 @@ class TempoApp(Adw.Application):
         title.set_ellipsize(3)
         title.set_max_width_chars(32)
         info.append(title)
-        timing = label(("System · " if row["system"] else "") +
-                       duration(row["foreground"]) + " foreground · " +
-                       duration(row["background"]) + " background", "muted")
+        timing = label(("System · " if row["system"] else "") + (
+                       duration(row["total"]) + " · " + weekly.TIME_LABELS[weekly.TIME_MODES.index(time_mode)]
+                       if time_mode else duration(row["foreground"]) + " foreground · " +
+                       duration(row["background"]) + " background"), "muted")
         timing.set_wrap(True)
         timing.set_max_width_chars(44)
         info.append(timing)
@@ -1187,8 +1206,8 @@ class TempoApp(Adw.Application):
         window.destroy()
         self.do_activate()
 
-    def weekly_data(self, start):
-        return weekly.aggregate(self.buckets(), start, self.tracker.state["systemOverrides"])
+    def weekly_data(self, start, time_mode="foreground"):
+        return weekly.aggregate(self.buckets(), start, self.tracker.state["systemOverrides"], time_mode)
 
     def check_weekly(self):
         if not self.settings.get("weeklyEnabled", False): return
@@ -1221,8 +1240,9 @@ class TempoApp(Adw.Application):
         if not hasattr(self, "week_date"):
             self.week_date = weekly.week_start(dt.date.today())
         start = self.week_date
-        current = self.weekly_data(start)
-        prior = self.weekly_data(start - dt.timedelta(days=7))
+        time_mode, time_picker = self.report_time_control()
+        current = self.weekly_data(start, time_mode)
+        prior = self.weekly_data(start - dt.timedelta(days=7), time_mode)
         nav = box(False)
         def shift(days):
             self.week_date += dt.timedelta(days=days)
@@ -1232,7 +1252,7 @@ class TempoApp(Adw.Application):
         if start < weekly.week_start(dt.date.today()): nav.append(button("›", lambda: shift(7)))
         body.append(nav)
         panel = card()
-        panel.append(label("Foreground time", "muted"))
+        panel.append(time_picker)
         panel.append(label(duration(current["total"]), "metric"))
         if prior["has_data"]:
             diff = current["total"] - prior["total"]
@@ -1251,7 +1271,7 @@ class TempoApp(Adw.Application):
                 row = dict(kind="app" if kind == "apps" else "site", ids=[ident], name=name,
                            system=False, foreground=seconds, background=0, total=seconds)
                 block = box(True, 6)
-                block.append(self.row(row, False))
+                block.append(self.row(row, False, time_mode))
                 bar = Gtk.ProgressBar()
                 bar.set_fraction(min(1, seconds / max(1, maximum)))
                 block.append(bar)
@@ -1259,7 +1279,7 @@ class TempoApp(Adw.Application):
             self.limited_list(panel, entries, "weekly:" + key, make_week_rank)
             if not entries: panel.append(label("No activity recorded.", "muted"))
             body.append(panel)
-        body.append(label("Website time is included in browser time. Device times are summed. Background time is excluded. Visit counts are unavailable. Offline devices may have incomplete data.", "muted"))
+        body.append(label("Website time is included in browser time. Device times are summed. Background time can overlap across apps and tabs. Visit counts are unavailable. Offline devices may have incomplete data.", "muted"))
 
     def settings_page(self, body):
         panel = card()
