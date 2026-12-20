@@ -12,10 +12,21 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 UBUNTU = ROOT / "apps/ubuntu"
 sys.path.insert(0, str(UBUNTU))
-from grouping import aggregate_rows
+from grouping import aggregate_rows, mode_breakdown
 
 
 class Reports(unittest.TestCase):
+    def test_mixed_device_modes(self):
+        state = dict(systemOverrides={}, hideSystem=False, modes={"app:mac": "Both"})
+        rows = [dict(kind="app", id=key, name="Example", system=False, foreground=1,
+                     background=0, _device=key) for key in ("mac", "local", "mac")]
+        row, = aggregate_rows(rows, "app", state, True, False)
+        self.assertEqual(row["mode"], "Mixed")
+        self.assertEqual(mode_breakdown(row, {"mac": dict(name="Laptop", platform="Mac")}),
+                         "This Ubuntu PC — Foreground only\nLaptop · Mac — Both")
+        state["modes"]["app:mac"] = "Foreground only"
+        self.assertEqual(aggregate_rows(rows, "app", state, True, False)[0]["mode"], "Foreground only")
+
     def test_merge_preserves_seconds(self):
         for kind, names in [('app', ['Brave Web Browser', 'Brave Browser']),
                             ('site', ['www.Example.com', 'example.com'])]:

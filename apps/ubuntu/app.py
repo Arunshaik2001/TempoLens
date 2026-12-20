@@ -5,7 +5,7 @@ from functools import lru_cache
 import math
 import cairo
 import os
-from grouping import aggregate_rows
+from grouping import aggregate_rows, mode_breakdown
 import weekly
 from browser_activity import project
 from extension_ids import store_url
@@ -1197,15 +1197,37 @@ class TempoApp(Adw.Application):
             actions.set_valign(Gtk.Align.CENTER)
             modes = ["Foreground only", "Background only", "Both", "Excluded"]
             mode = row["mode"]
-            if mode == "Mixed": modes.append(mode)
-            picker = Gtk.DropDown.new_from_strings(modes)
-            picker.set_selected(modes.index(mode) if mode in modes else 0)
-            def changed(w, _):
-                choice = modes[w.get_selected()]
-                if choice == "Mixed": return
-                for ident in row["ids"]: self.tracker.state["modes"][row["kind"] + ":" + ident] = choice
+            def apply_mode(choice):
+                for ident in row["ids"]:
+                    self.tracker.state["modes"][row["kind"] + ":" + ident] = choice
                 self.tracker.save()
-            picker.connect("notify::selected", changed)
+
+            if mode == "Mixed":
+                status = label("Mixed ⓘ", "muted")
+                details = mode_breakdown(row, self.server.peers)
+                status.set_tooltip_text(details)
+                status.update_property([Gtk.AccessibleProperty.DESCRIPTION], [details])
+                actions.append(status)
+                picker = Gtk.MenuButton(label="Set mode")
+                picker.set_tooltip_text("Apply one mode to all devices in this row.")
+                popup = Gtk.Popover()
+                options = box(True, 2)
+                def select_mode(choice):
+                    popup.popdown()
+                    apply_mode(choice)
+                    status.set_visible(False)
+                    picker.set_label(choice)
+                for choice in modes:
+                    item = Gtk.Button(label=choice)
+                    item.add_css_class("flat")
+                    item.connect("clicked", lambda _, value=choice: select_mode(value))
+                    options.append(item)
+                popup.set_child(options)
+                picker.set_popover(popup)
+            else:
+                picker = Gtk.DropDown.new_from_strings(modes)
+                picker.set_selected(modes.index(mode))
+                picker.connect("notify::selected", lambda w, _: apply_mode(modes[w.get_selected()]))
             picker.set_size_request(176, -1)
             picker.set_hexpand(self.compact_lists)
             actions.append(picker)

@@ -38,9 +38,11 @@ def aggregate_rows(buckets, kind, state, merged, visible, time_mode=None):
         groups = grouped.setdefault(identity(r), [])
         match = next((x for x in groups if merged and r.get("_device", "local") not in x["sources"]), None)
         if match is None:
+            r["device_modes"] = {r.get("_device", "local"): r["mode"]}
             r["sources"] = {r.get("_device", "local")}
             groups.append(r)
         else:
+            match["device_modes"][r.get("_device", "local")] = r["mode"]
             match["sources"].add(r.get("_device", "local"))
             for field in ("foreground","background","total"): match[field] += r[field]
             match["devices"].extend(r["devices"])
@@ -52,3 +54,12 @@ def aggregate_rows(buckets, kind, state, merged, visible, time_mode=None):
         if any(r["devices"]) and (not merged or len(r["sources"]) == 1):
             r["name"] += " · " + r["devices"][0]
     return sorted(result, key=lambda r: -r["total"])
+
+def mode_breakdown(row, peers):
+    lines = []
+    for key, mode in row["device_modes"].items():
+        peer = peers.get(key, {})
+        name = "This Ubuntu PC" if key == "local" else " · ".join(
+            part for part in (peer.get("name"), peer.get("platform")) if part)
+        lines.append((key != "local", f"{name or 'Device'} — {mode}"))
+    return "\n".join(line for _, line in sorted(lines))
