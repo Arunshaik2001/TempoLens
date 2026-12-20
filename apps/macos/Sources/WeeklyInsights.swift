@@ -25,7 +25,6 @@ extension Tracker {
         let defaults = UserDefaults.standard
         guard defaults.bool(forKey: "weeklyEnabled") else { return }
         let week = WeekRange(containing: Date()).previous
-        guard defaults.string(forKey: "weeklyLast") != week.key else { return }
         let summary = WeekSummary.aggregate(reportBuckets, week: week, overrides: state.systemOverrides)
         guard WeeklyDelivery.due(now: Date(), last: defaults.string(forKey: "weeklyLast"),
                                  enabled: true, hasData: summary.hasData) != nil else { return }
@@ -39,7 +38,7 @@ extension Tracker {
                 content.title = "TempoLens weekly insights"
                 let apps = summary.apps.prefix(3).map { $0.name + " " + WeeklyDelivery.duration($0.seconds) }.joined(separator: ", ")
                 let sites = summary.sites.prefix(3).map { $0.name + " " + WeeklyDelivery.duration($0.seconds) }.joined(separator: ", ")
-                content.body = "\(summary.estimated ? "About " : "")\(WeeklyDelivery.duration(summary.total)) foreground · Apps: \(apps.isEmpty ? "None" : apps) · Sites: \(sites.isEmpty ? "None" : sites)"
+                content.body = "\(WeeklyDelivery.duration(summary.total)) foreground · Apps: \(apps.isEmpty ? "None" : apps) · Sites: \(sites.isEmpty ? "None" : sites)"
                 content.userInfo = ["week": week.key]
                 let request = UNNotificationRequest(identifier: "weekly-" + week.key, content: content, trigger: nil)
                 // Reserve the week before submitting to prevent overlapping checks.

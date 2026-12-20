@@ -60,7 +60,7 @@ The paired Mac syncs on startup and approximately every 60 seconds on power or 1
 
 ## Timing and limitations
 
-Foreground time stops after the idle threshold. Background time includes running apps and open website domains while the session is awake and unlocked. Report totals count overlapping intervals once across apps and devices. Both counts the union of foreground and background intervals, which can overlap across apps. Rankings show individual app or domain time and may overlap. Website time is already included in browser app time. Older hourly history lacks intervals, so its totals are estimates. Each device uses its local calendar and hour.
+Foreground time stops after the idle threshold. Background time includes running apps and open website domains while the session is awake and unlocked. Time can overlap across devices and background items. Combined foreground totals represent the sum of device time. Website time is already included in browser app time. Each device uses its local calendar and hour.
 
 The GNOME bridge reports application and focus changes as events. Routine reconciliation runs every 5 seconds on external power and 15 seconds on battery. Older bridges fall back to 2-second checks until the updated extension is loaded. Inbox changes trigger checks immediately. History is saved every 30 seconds on power or 60 seconds on battery when changed. The hidden dashboard does not refresh. Some apps without GNOME windows may not appear in the running app list. If the bridge is unavailable, app tracking pauses. Browser tab state updates on browser events and a roughly one minute heartbeat. Browser and Ubuntu integration still need validation on an Ubuntu desktop.
 
