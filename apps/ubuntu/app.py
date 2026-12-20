@@ -199,6 +199,16 @@ window, .root { background: #f5f5fa; color: #252638; }
 }
 .sidebar { margin: 12px 0 12px 12px; padding: 20px 7px; border-radius: 28px; }
 .sidebar .eyebrow { margin-left: 5px; }
+.sidebar .tracking-panel {
+    border-radius: 14px; padding: 12px; margin: 6px 3px 0;
+    border: 1px solid alpha(#9388bd,0.24); background: alpha(#9388bd,0.09);
+}
+.sidebar .tracking-state { font-size: 13px; font-weight: 600; }
+.sidebar .tracking-dot { background: #188764; border-radius: 50%; min-width: 9px; min-height: 9px; }
+.dark .sidebar .tracking-dot { background: #72e4c9; }
+.sidebar .tracking-dot.paused { background: #bf650c; }
+.dark .sidebar .tracking-dot.paused { background: #ffb45e; }
+.sidebar button.tracking-action { padding: 2px 5px; min-height: 22px; font-size: 12px; font-weight: 500; }
 .sidebar .brand { font-size: 16px; }
 .content { padding: 26px 24px; }
 .card { border-radius: 23px; padding: 18px; }
@@ -534,6 +544,7 @@ class TempoApp(Adw.Application):
                 b.connect("toggled", self.navigate, name)
                 self.sidebar.append(b)
                 if name == self.page: b.set_active(True)
+            self.sidebar.append(self.tracking_panel())
             self.scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
             self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             self.setup_overlay()
@@ -734,6 +745,7 @@ class TempoApp(Adw.Application):
         self.hide_tip()
         self.bar_targets = []
         self.hour_chart = None
+        self.pause_switch = None
         body = box(True, 20)
         body.add_css_class("content")
         # Share one snapshot across controls, current and prior week, and rows.
@@ -1668,11 +1680,8 @@ class TempoApp(Adw.Application):
         line.append(expand(label("Pause tracking")))
         pause = SmoothSwitch(active=self.tracker.state["paused"])
         pause.set_tooltip_text("Pause tracking")
-        def paused(w, _):
-            self.tracker.tick()
-            self.tracker.state["paused"] = w.get_active()
-            self.tracker.save()
-        pause.connect("notify::active", paused)
+        self.pause_switch = pause
+        pause.connect("notify::active", lambda w, _: self.set_paused(w.get_active()))
         line.append(pause)
         panel.append(line)
         idle_values = [60, 300, 600, 900]
@@ -1714,10 +1723,47 @@ class TempoApp(Adw.Application):
         status.append(sync_button("Stop TempoLens", self.stop))
         body.append(status)
 
-    def toggle_pause(self):
+    def tracking_panel(self):
+        panel = box(True, 4)
+        panel.set_vexpand(True)
+        panel.set_valign(Gtk.Align.END)
+        panel.add_css_class("tracking-panel")
+        status = box(False, 8)
+        self.tracking_dot = Gtk.Box(valign=Gtk.Align.CENTER)
+        self.tracking_dot.add_css_class("tracking-dot")
+        self.tracking_status = label("", "tracking-state")
+        status.append(self.tracking_dot)
+        status.append(self.tracking_status)
+        panel.append(status)
+        self.tracking_action = button("", self.toggle_pause, "tracking-action")
+        self.tracking_action.add_css_class("flat")
+        self.tracking_action.set_halign(Gtk.Align.START)
+        panel.append(self.tracking_action)
+        self.update_tracking_panel()
+        return panel
+
+    def update_tracking_panel(self):
+        paused = self.tracker.state["paused"]
+        self.tracking_status.set_text("Tracking paused" if paused else "Tracking enabled")
+        self.tracking_action.set_label("Resume tracking" if paused else "Pause tracking")
+        if paused:
+            self.tracking_dot.add_css_class("paused")
+        else:
+            self.tracking_dot.remove_css_class("paused")
+
+    def set_paused(self, paused):
+        if paused == self.tracker.state["paused"]:
+            return
         self.tracker.tick()
-        self.tracker.state["paused"] = not self.tracker.state["paused"]
+        self.tracker.state["paused"] = paused
         self.tracker.save()
+        if hasattr(self, "tracking_action"):
+            self.update_tracking_panel()
+        if getattr(self, "pause_switch", None) is not None:
+            self.pause_switch.set_active(paused)
+
+    def toggle_pause(self):
+        self.set_paused(not self.tracker.state["paused"])
 
     def stop(self):
         self.tracker.tick()
