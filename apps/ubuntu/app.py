@@ -620,7 +620,11 @@ class TempoApp(Adw.Application):
         info = Gtk.Image.new_from_icon_name("dialog-information-symbolic")
         info.set_size_request(24, 24)
         info.set_can_target(True)
-        hint = "Each app counts separately, so totals can exceed 24h per day."
+        hint = {
+            "foreground": "Time using the focused app, excluding idle time.",
+            "background": "Time each app runs in the background, including idle time.",
+            "both": "Foreground plus background time, summed across apps.",
+        }[mode]
         info.update_property([Gtk.AccessibleProperty.LABEL], [hint])
         self.bind_bar(info, lambda icon, _: self.show_tip(icon, icon.get_width() / 2, 0, hint))
         controls.append(info)
@@ -649,7 +653,6 @@ class TempoApp(Adw.Application):
         info = box(True, 4)
         info.append(time_picker)
         info.append(label(duration(total), "metric"))
-        info.append(label("Combined device time" if self.scope == "all" and len(devices) > 1 else "Daily activity", "muted"))
         hero.append(info)
         chart = Gtk.DrawingArea(hexpand=True)
         chart.set_content_width(220)
@@ -1263,13 +1266,10 @@ class TempoApp(Adw.Application):
         panel = card()
         panel.append(time_picker)
         panel.append(label(duration(current["total"]), "metric"))
-        if time_mode != "foreground":
-            panel.append(label("Background time includes idle time.", "muted"))
         if prior["has_data"]:
             diff = current["total"] - prior["total"]
             panel.append(label("Prior week: " + duration(prior["total"]) + " · " +
                                ("+" if diff >= 0 else "−") + duration(abs(diff)), "muted"))
-        else: panel.append(label("No prior week data available.", "muted"))
         body.append(panel)
         for title, key in (("Applications", "apps"), ("Websites", "sites")):
             panel = card()

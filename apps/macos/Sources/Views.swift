@@ -176,19 +176,15 @@ struct Shell: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     reportTimeMenu
-                    ReportTimeInfo()
+                    ReportTimeInfo(mode: reportTime)
                 }
                 Text(WeeklyDelivery.duration(current.total))
                     .font(.system(size: 38, weight: .bold, design: .rounded)).monospacedDigit()
-                if reportTime != .foreground {
-                    Text("Background time includes idle time.")
-                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
-                }
                 if prior.hasData {
                     Text("Prior week: " + WeeklyDelivery.duration(prior.total) + " · " +
                          (current.total >= prior.total ? "+" : "−") +
                          WeeklyDelivery.duration(abs(current.total - prior.total)))
-                } else { Text("No prior week data available.") }
+                }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
             rankingPair(weeklyRows(current.apps, kind: "app"), weeklyRows(current.sites, kind: "site"))
             Text("Website time is included in browser time. Totals sum devices in the selected scope. Visit counts are unavailable in hourly history. Offline devices may have incomplete data.")
@@ -293,17 +289,12 @@ struct Shell: View {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 6) {
                     reportTimeMenu
-                    ReportTimeInfo()
+                    ReportTimeInfo(mode: reportTime)
                 }
                 Text(duration(tracker.activityTotal(day, time: reportTime)))
                     .font(.system(size: 43, weight: .semibold, design: .rounded)).tracking(-2)
                     .contentTransition(.numericText())
-                HStack(spacing: 7) {
-                    StatusDot(color: tracker.state.paused || tracker.idle || tracker.locked ? .orange : Ink.mint)
-                    Text(page == .history ? "Daily total" : tracker.state.paused ? "Tracking paused" : tracker.locked ? "Screen locked" : tracker.idle ? "Mac is idle" : tracker.reportDevice == "all" && !tracker.remoteDevices.isEmpty ? "Combined device time" : "Activity report")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-                }
-            }.frame(minWidth: 185, alignment: .leading)
+            }.frame(minWidth: 185, alignment: .leading).zIndex(1)
             HourChart(hours: tracker.hourly(day, time: reportTime)).frame(maxWidth: .infinity)
         }.padding(24).frame(maxWidth: .infinity, minHeight: 175, alignment: .leading)
             .background {
@@ -712,7 +703,14 @@ struct HourChart: View {
 
 private struct ReportTimeInfo: View {
     @State private var hovering = false
-    private let hint = "Each app counts separately, so totals can exceed 24h per day."
+    let mode: ReportTime
+    private var hint: String {
+        switch mode {
+        case .foreground: return "Time using the focused app, excluding idle time."
+        case .background: return "Time each app runs in the background, including idle time."
+        case .both: return "Foreground plus background time, summed across apps."
+        }
+    }
 
     var body: some View {
         Image(systemName: "info.circle")
@@ -721,7 +719,7 @@ private struct ReportTimeInfo: View {
             .contentShape(Rectangle())
             .accessibilityLabel(hint)
             .onHover { hovering = $0 }
-            .overlay {
+            .overlay(alignment: .leading) {
                 if hovering {
                     Text(hint)
                         .font(.system(size: 12, weight: .medium))
@@ -729,7 +727,7 @@ private struct ReportTimeInfo: View {
                         .fixedSize()
                         .padding(.horizontal, 10).padding(.vertical, 7)
                         .background(Color.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 8))
-                        .offset(x: 70, y: -31)
+                        .offset(x: 28)
                         .allowsHitTesting(false)
                 }
             }
