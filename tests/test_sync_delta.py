@@ -65,6 +65,16 @@ class SyncTests(unittest.TestCase):
         conn.close()
         return status, result
 
+    def test_interval_payload_survives_delta(self):
+        value = dict(bucket(20), spans=[{"start": 100.0, "end": 120.0, "foreground": True}])
+        status, response = self.send("a", reset=True, buckets={"interval": value})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.server.peers[self.ident]["buckets"]["interval"], value)
+        self.server.stop()
+        self.start()
+        self.assertEqual(self.server.peers[self.ident]["buckets"]["interval"]["spans"], value["spans"])
+        self.assertEqual(self.send("b", base="a", cursor=response["cursor"])[0], 200)
+
     def test_last_sync(self):
         self.assertIsNone(self.server.last_success())
         self.assertEqual(self.send("a", reset=True)[0], 200)

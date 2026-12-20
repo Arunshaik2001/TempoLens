@@ -25,6 +25,7 @@ extension Tracker {
         let defaults = UserDefaults.standard
         guard defaults.bool(forKey: "weeklyEnabled") else { return }
         let week = WeekRange(containing: Date()).previous
+        guard defaults.string(forKey: "weeklyLast") != week.key else { return }
         let summary = WeekSummary.aggregate(reportBuckets, week: week, overrides: state.systemOverrides)
         guard WeeklyDelivery.due(now: Date(), last: defaults.string(forKey: "weeklyLast"),
                                  enabled: true, hasData: summary.hasData) != nil else { return }
