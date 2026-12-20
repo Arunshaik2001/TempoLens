@@ -7,7 +7,7 @@ ALIASES = {
 }
 def identity(b):
     if b["kind"] == "site":
-        return b["id"].casefold().rstrip(".").removeprefix("www.")
+        return (b["id"].casefold().rstrip(".").removeprefix("www."), b.get("_browser"))
     name = " ".join(b["name"].casefold().split())
     return ALIASES.get(name, name)
 
@@ -25,7 +25,7 @@ def aggregate_rows(buckets, kind, state, merged, visible, time_mode=None):
         key = kind + ":" + ident
         mode = state["modes"].get(key, "Foreground only")
         if visible and mode == "Excluded": continue
-        group = (device, ident)
+        group = (device, ident, b.get("_browser"))
         row = rows.setdefault(group, dict(b, id=ident, system=system, foreground=0,
             background=0, total=0, ids=[ident], devices=[b.get("_label", "")], mode=mode))
         f, bg = b["foreground"], b["background"]

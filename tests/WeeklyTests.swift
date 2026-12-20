@@ -6,6 +6,7 @@ struct Bucket {
     var name: String
     var system: Bool
     var foreground: Double
+    var sourceBrowser: String? = nil
     var background: Double
 }
 @main struct WeeklyTests {

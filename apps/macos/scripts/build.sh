@@ -21,6 +21,7 @@ swiftc -O -parse-as-library "$project_dir/Sources/Tracker.swift" "$project_dir/S
 rm -rf "$contents/Resources/extension"
 cp -R "$extension_dir" "$contents/Resources/extension"
 cp "$extension_dir/../store-extension-id.txt" "$contents/Resources/store-extension-id.txt"
+python3 "$extension_dir/../package_browser.py" firefox "$contents/Resources/TempoLens-firefox.zip"
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -30,8 +31,8 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>TempoLens</string>
 <key>CFBundleExecutable</key><string>TempoLens</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3.15</string>
-<key>CFBundleVersion</key><string>31</string>
+<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleVersion</key><string>32</string>
 <key>CFBundleIconFile</key><string>TempoLens</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSAppTransportSecurity</key><dict>

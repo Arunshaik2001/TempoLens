@@ -23,6 +23,10 @@ struct ActivitySpan: Codable, Equatable {
     var foreground: Bool
 }
 
+struct BrowserTime: Codable, Equatable {
+    var foreground = 0.0
+    var background = 0.0
+}
 struct Bucket: Codable, Equatable {
     var day: String
     var hour: Int
@@ -33,6 +37,21 @@ struct Bucket: Codable, Equatable {
     var foreground: Double = 0
     var background: Double = 0
     var spans: [ActivitySpan]? = nil
+    var browserTimes: [String: BrowserTime]?
+    var sourceBrowser: String?
+
+    func projected(merge: Bool) -> [Bucket] {
+        guard kind == "site", !merge else { return [self] }
+        let sources = browserTimes ?? ["Unknown browser": BrowserTime(foreground: foreground, background: background)]
+        return sources.map { browser, times in
+            var row = self
+            row.sourceBrowser = browser
+            row.name = id + " · " + browser
+            row.foreground = times.foreground
+            row.background = times.background
+            return row
+        }
+    }
 }
 struct InstalledApp: Codable, Identifiable, Equatable {
     var id: String
@@ -48,7 +67,7 @@ struct SavedState: Codable {
     var idleSeconds = 300.0
 }
 struct TabReport: Codable { var id: String; var domain: String; var selected: Bool; var icon: String? }
-struct BrowserReport: Codable { var type: String; var browser: String; var paused: Bool; var tabs: [TabReport] }
+struct BrowserReport: Codable { var type: String; var browser: String; var paused: Bool; var tabs: [TabReport]; var profile: String? }
 struct BrowserState { var report: BrowserReport; var received: Date }
 struct ActivityRow: Identifiable {
     var id: String
@@ -95,6 +114,9 @@ final class Tracker: ObservableObject {
     @Published var setupMessage = ""
     @Published var remoteDevices: [String: SyncDevice] = [:]
     @Published var reportDevice = "all"
+    @Published var mergeBrowsers = UserDefaults.standard.object(forKey: "mergeBrowsers") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(mergeBrowsers, forKey: "mergeBrowsers") }
+    }
     @Published var mergeDevices = UserDefaults.standard.object(forKey: "mergeDevices") as? Bool ?? true {
         didSet { UserDefaults.standard.set(mergeDevices, forKey: "mergeDevices") }
     }
@@ -111,11 +133,12 @@ final class Tracker: ObservableObject {
     private var last = Date()
     @Published private(set) var onBattery = false
     private var timer: Timer?
-    private var inboxWatcher: DispatchSourceFileSystemObject?
+    private var inboxWatchers: [DispatchSourceFileSystemObject] = []
+    private var inboxes: [URL] = []
     private var inboxWork: DispatchWorkItem?
     private var observers: [NSObjectProtocol] = []
     private var apps: [TrackedApp] = []
-    private var sites: [String: TrackedSite] = [:]
+    private var sites: [String: [String: TrackedSite]] = [:]
     private var lastInput = Date()
     private var lastSave = Date()
     private var lastSync = Date()
@@ -133,6 +156,13 @@ final class Tracker: ObservableObject {
         try? FileManager.default.createDirectory(at: root.appendingPathComponent("Inbox"), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         if let data = try? Data(contentsOf: root.appendingPathComponent("history.json")),
            let saved = try? JSONDecoder().decode(SavedState.self, from: data) { state = saved }
+        inboxes = [root.appendingPathComponent("Inbox")]
+        if let group = Bundle.main.object(forInfoDictionaryKey: "TempoLensGroup") as? String,
+           let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
+            let safari = container.appendingPathComponent("SafariInbox", isDirectory: true)
+            try? FileManager.default.createDirectory(at: safari, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            inboxes.append(safari)
+        }
         installObservers()
         installHosts()
         _ = try? prepareExtensionFolder()
@@ -141,7 +171,7 @@ final class Tracker: ObservableObject {
         drainInbox()
         refreshSnapshot()
         refreshInstalledApps()
-        installInboxWatcher()
+        for inbox in inboxes { installInboxWatcher(inbox) }
         scheduleTimer()
         initializeSync()
         checkWeeklyNotification()
@@ -213,8 +243,8 @@ final class Tracker: ObservableObject {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
-    private func installInboxWatcher() {
-        let fd = open(root.appendingPathComponent("Inbox").path, O_EVTONLY)
+    private func installInboxWatcher(_ inbox: URL) {
+        let fd = open(inbox.path, O_EVTONLY)
         guard fd >= 0 else { return } // Periodic reconciliation remains available.
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
         source.setEventHandler { [weak self] in
@@ -222,14 +252,15 @@ final class Tracker: ObservableObject {
             self.inboxWork?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 guard let self = self else { return }
-                let files = (try? FileManager.default.contentsOfDirectory(atPath: self.root.appendingPathComponent("Inbox").path)) ?? []
-                if files.contains(where: { $0.hasSuffix(".json") }) { self.environmentChanged() }
+                if self.inboxes.contains(where: { dir in
+                    (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?.contains(where: { $0.hasSuffix(".json") }) == true
+                }) { self.environmentChanged() }
             }
             self.inboxWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
         }
         source.setCancelHandler { close(fd) }
-        inboxWatcher = source
+        inboxWatchers.append(source)
         source.resume()
     }
     private func environmentChanged() {
@@ -315,7 +346,8 @@ final class Tracker: ObservableObject {
             return
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let paths = ["Brave": "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+        let paths = ["Firefox": "Library/Application Support/Mozilla/NativeMessagingHosts",
+                     "Brave": "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
                      "Chrome": "Library/Application Support/Google/Chrome/NativeMessagingHosts"]
         var extensionIDs = ["ilmlaehcdoebbjnoebdehhcbfckbhjpb"]
         if let config = Bundle.main.url(forResource: "store-extension-id", withExtension: "txt"),
@@ -335,40 +367,54 @@ final class Tracker: ObservableObject {
             "allowed_origins": extensionIDs.map { "chrome-extension://\($0)/" }
         ]
         do {
-            let data = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+
             var configured = false
             for (name, path) in paths {
-                let id = name == "Brave" ? "com.brave.Browser" : "com.google.Chrome"
+                let id = name == "Firefox" ? "org.mozilla.firefox" : name == "Brave" ? "com.brave.Browser" : "com.google.Chrome"
                 guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil else { continue }
+                var registration = manifest
+                if name == "Firefox" {
+                    registration.removeValue(forKey: "allowed_origins")
+                    registration["allowed_extensions"] = ["tempolens@tempolens.local"]
+                }
+                let data = try JSONSerialization.data(withJSONObject: registration, options: [.prettyPrinted, .sortedKeys])
                 configured = true
                 let dir = home.appendingPathComponent(path, isDirectory: true)
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try data.write(to: dir.appendingPathComponent("com.tempolens.host.json"), options: .atomic)
             }
-            setupMessage = configured ? "Local connections configured" : "Install Brave or Chrome to get started."
+            setupMessage = configured ? "Local connections configured" : "Install Brave, Chrome or Firefox to use native messaging."
         } catch { setupMessage = "Could not configure connections: " + error.localizedDescription }
     }
     func drainInbox() {
-        let inbox = root.appendingPathComponent("Inbox")
+        for inbox in inboxes { drainInbox(inbox) }
+    }
+    private func drainInbox(_ inbox: URL) {
         let files = (try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         for file in files where file.pathExtension == "json" {
             if let data = try? Data(contentsOf: file),
                let report = try? JSONDecoder().decode(BrowserReport.self, from: data),
-               ["Brave", "Chrome"].contains(report.browser), report.type == "snapshot" {
+               ["Brave", "Chrome", "Firefox", "Safari"].contains(report.browser), report.type == "snapshot" {
                 let received = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
                 for tab in report.tabs {
                     if let icon = tab.icon { IconStore.shared.store(icon, domain: tab.domain) }
                 }
-                if received >= (browsers[report.browser]?.received ?? .distantPast) {
-                    browsers[report.browser] = BrowserState(report: report, received: received)
+                let source = report.browser + "|" + (report.profile ?? "legacy")
+                if received >= (browsers[source]?.received ?? .distantPast) {
+                    browsers[source] = BrowserState(report: report, received: received)
                 }
             }
             try? FileManager.default.removeItem(at: file)
         }
     }
-    func connected(_ name: String) -> Bool {
-        guard let b = browsers[name] else { return false }
-        return Date().timeIntervalSince(b.received) < 300
+    func profileCount(_ name: String) -> Int {
+        browsers.values.filter { $0.report.browser == name && Date().timeIntervalSince($0.received) < 300 }.count
+    }
+    func connected(_ name: String) -> Bool { profileCount(name) > 0 }
+    func browserStatus(_ name: String) -> String {
+        let count = profileCount(name)
+        if count == 0 { return "Not connected" }
+        return count == 1 ? "Connected" : "Connected · " + String(count) + " profiles"
     }
     private func inputDate(at now: Date) -> Date {
         let types: [CGEventType] = [.mouseMoved, .keyDown, .leftMouseDown, .scrollWheel]
@@ -382,7 +428,7 @@ final class Tracker: ObservableObject {
         let name = front?.localizedName ?? "Unknown"
         if currentApp != name { currentApp = name }
         let running = workspace.runningApplications
-        let browserIDs = ["com.brave.Browser": "Brave", "com.google.Chrome": "Chrome"]
+        let browserIDs = ["com.brave.Browser": "Brave", "com.google.Chrome": "Chrome", "org.mozilla.firefox": "Firefox", "com.apple.Safari": "Safari"]
         let observations: [TrackedApp] = running.compactMap { app in
             guard let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier,
                   app.activationPolicy != .prohibited else { return nil }
@@ -394,16 +440,24 @@ final class Tracker: ObservableObject {
         apps = uniqueTrackedApps(observations)
         let ids = Set(running.compactMap { $0.bundleIdentifier })
         let frontBrowser = front?.bundleIdentifier.flatMap { browserIDs[$0] }
-        var result: [String: TrackedSite] = [:]
-        for (bundle, browser) in browserIDs {
-            guard ids.contains(bundle), let report = browsers[browser], !report.report.paused else { continue }
-            let until = report.received.addingTimeInterval(300)
-            for tab in report.report.tabs {
-                let foreground = frontBrowser == browser && tab.selected
-                var site = result[tab.domain] ?? TrackedSite(until: until, foregroundUntil: nil)
-                site.until = max(site.until, until)
-                if foreground { site.foregroundUntil = max(site.foregroundUntil ?? .distantPast, until) }
-                result[tab.domain] = site
+        var result: [String: [String: TrackedSite]] = [:]
+        let now = Date()
+        if browsers.values.contains(where: { now.timeIntervalSince($0.received) >= 300 }) {
+            browsers = browsers.filter { now.timeIntervalSince($0.value.received) < 300 }
+        }
+        for (bundle, browser) in browserIDs where ids.contains(bundle) {
+            let profiles = browsers.filter { $0.value.report.browser == browser }
+            let owner = profiles.filter { $0.value.report.tabs.contains(where: \.selected) }
+                .max { $0.value.received < $1.value.received }?.key
+            for (key, state) in profiles where !state.report.paused {
+                let until = state.received.addingTimeInterval(300)
+                for tab in state.report.tabs {
+                    let foreground = frontBrowser == browser && key == owner && tab.selected
+                    var site = result[tab.domain]?[browser] ?? TrackedSite(until: until, foregroundUntil: nil)
+                    site.until = max(site.until, until)
+                    if foreground { site.foregroundUntil = until }
+                    result[tab.domain, default: [:]][browser] = site
+                }
             }
         }
         sites = result
@@ -420,7 +474,7 @@ final class Tracker: ObservableObject {
         // Split at idle and browser expiry boundaries as well as hour boundaries.
         var boundaries = [start, now]
         for date in [previousInput.addingTimeInterval(state.idleSeconds), latest,
-                     latest.addingTimeInterval(state.idleSeconds)] + sites.values.flatMap({ [$0.until, $0.foregroundUntil].compactMap { $0 } }) {
+                     latest.addingTimeInterval(state.idleSeconds)] + sites.values.flatMap({ $0.values }).flatMap({ [$0.until, $0.foregroundUntil].compactMap { $0 } }) {
             if date > start && date < now { boundaries.append(date) }
         }
         boundaries = Array(Set(boundaries)).sorted()
@@ -439,8 +493,8 @@ final class Tracker: ObservableObject {
                 let active = midpoint.timeIntervalSince(input) < state.idleSeconds
                 let dayKey = day(cursor)
                 let hour = Calendar.current.component(.hour, from: cursor)
-                func add(_ kind: String, _ id: String, _ name: String, _ system: Bool, _ foreground: Bool) {
-                    let key = "\(dayKey)|\(hour)|\(kind)|\(id)"
+                func add(_ kind: String, _ id: String, _ name: String, _ system: Bool, _ foreground: Bool, sources: [String: Bool] = [:]) {
+                    let key = "\(dayKey)|\(hour)|\(kind)|\(id)" + (sources.isEmpty ? "" : "|browsers")
                     var bucket = buckets[key] ?? Bucket(day: dayKey, hour: hour, kind: kind, id: id, name: name, system: system)
                     if foreground { bucket.foreground += seconds } else { bucket.background += seconds }
                     if kind == "app" || kind == "site" {
@@ -453,15 +507,25 @@ final class Tracker: ObservableObject {
                         }
                         bucket.spans = spans
                     }
+                    for (browser, front) in sources {
+                        var times = bucket.browserTimes?[browser] ?? BrowserTime()
+                        if front { times.foreground += seconds } else { times.background += seconds }
+                        if bucket.browserTimes == nil { bucket.browserTimes = [:] }
+                        bucket.browserTimes?[browser] = times
+                    }
                     buckets[key] = bucket
                     changed = true
                 }
                 for app in apps where !app.foreground || active {
                     add("app", app.id, app.name, app.system, app.foreground)
                 }
-                for (domain, site) in sites where midpoint < site.until {
-                    let front = site.foregroundUntil.map { midpoint < $0 } ?? false
-                    if !front || active { add("site", domain, domain, false, front) }
+                for (domain, profiles) in sites {
+                    var sources: [String: Bool] = [:]
+                    for (browser, site) in profiles where midpoint < site.until {
+                        let front = site.foregroundUntil.map { midpoint < $0 } ?? false
+                        if !front || active { sources[browser] = front }
+                    }
+                    if !sources.isEmpty { add("site", domain, domain, false, sources.values.contains(true), sources: sources) }
                 }
                 cursor = end
             }
@@ -485,7 +549,7 @@ final class Tracker: ObservableObject {
             lastReconcile = now
         } else {
             // Inbox events are normally handled by the watcher; reconcile if it is unavailable.
-            if inboxWatcher == nil { refreshSnapshot() }
+            if inboxWatchers.count < inboxes.count { refreshSnapshot() }
         }
         if now.timeIntervalSince(lastInventory) >= 300 {
             refreshInstalledApps()
@@ -529,7 +593,7 @@ final class Tracker: ObservableObject {
         var result: [String: ActivityRow] = [:]
         var owners: [String: [String: String]] = [:]
         for (device, _, buckets) in sources {
-            for b in buckets where day == nil || b.day == day {
+            for b in buckets.filter({ day == nil || $0.day == day }).flatMap({ $0.projected(merge: mergeBrowsers) }) {
                 let key = b.kind + ":" + b.id
                 let system = state.systemOverrides[b.id] ?? b.system
                 let timing = mode(key)
@@ -540,9 +604,10 @@ final class Tracker: ObservableObject {
                     match = b.id.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
                     if match.hasPrefix("www.") { match = String(match.dropFirst(4)) }
                 }
-                var group = device + "|" + key
+                let suffix = b.sourceBrowser.map { "|" + $0 } ?? ""
+                var group = device + "|" + key + suffix
                 if all && mergeDevices {
-                    let shared = b.kind + "|" + match
+                    let shared = b.kind + "|" + match + suffix
                     if owners[shared]?[device] == nil || owners[shared]?[device] == key {
                         owners[shared, default: [:]][device] = key
                         group = shared

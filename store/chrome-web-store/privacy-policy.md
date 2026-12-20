@@ -4,7 +4,7 @@ This policy covers the TempoLens browser extension and its connection to the Tem
 
 ## Data used
 
-The extension reads open tabs’ URLs and active states to identify HTTP and HTTPS website domains and which tab is selected. Incognito tabs are excluded. It sends domain names, tab identifiers, selected states, browser name and tracking status to the locally installed TempoLens native messaging host. Full page URLs are not sent in these snapshots.
+The extension reads open tabs’ URLs and active states to identify HTTP and HTTPS website domains and which tab is selected. Incognito tabs are excluded. It sends domain names, tab identifiers, selected states, browser name, a random profile identifier stored locally, and tracking status to the locally installed TempoLens native messaging host. Full page URLs are not sent in these snapshots.
 
 The extension stores local preferences, connection status, website lists and cached icons in browser storage. Icons may be included in snapshots to help the desktop app identify websites.
 
@@ -14,7 +14,7 @@ TempoLens first uses the browser’s favicon cache. If you choose “Improve ico
 
 ## Desktop storage and syncing
 
-The desktop app stores activity history locally. If you enable device sync and pair another device, the desktop app can transfer activity data to that device over the configured network connection. Sync is controlled in the desktop app. Browser tracking can be paused from the extension popup.
+The desktop app stores activity history locally, including domain totals by browser. The profile identifier distinguishes live snapshots and is excluded from synced history. If you enable device sync and pair another device, the desktop app can transfer activity data to that device over the configured network connection. Sync is controlled in the desktop app. Browser tracking can be paused from the extension popup.
 
 ## Sharing and use
 

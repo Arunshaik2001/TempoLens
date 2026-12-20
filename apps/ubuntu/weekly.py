@@ -29,6 +29,7 @@ def aggregate(buckets, start, overrides=None, time_mode="foreground"):
         elif b["kind"] == "site":
             key = b["id"].lower()
             if not re.fullmatch(r"[a-z0-9.:-]+", key): continue
+            if b.get("_browser"): key += " · " + b["_browser"]
             name, group = key, sites
         else: continue
         entry = group.setdefault(key, [name, 0])

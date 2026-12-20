@@ -21,7 +21,7 @@ try:
     if size > 1048576: raise ValueError("Too large")
     data = sys.stdin.buffer.read(size)
     obj = json.loads(data)
-    if obj.get("type") != "snapshot" or obj.get("browser") not in ("Brave", "Chrome") or not isinstance(obj.get("tabs"), list):
+    if obj.get("type") != "snapshot" or obj.get("browser") not in ("Brave", "Chrome", "Firefox") or not isinstance(obj.get("tabs"), list):
         raise ValueError("Invalid message")
     heartbeat = root.parent / "heartbeat"
     if not heartbeat.exists() or time.time() - heartbeat.stat().st_mtime > 90:
