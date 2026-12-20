@@ -618,7 +618,11 @@ class TempoApp(Adw.Application):
         controls = box(False, 6)
         controls.append(picker)
         info = Gtk.Image.new_from_icon_name("dialog-information-symbolic")
-        info.set_tooltip_text("Each app counts separately, so totals can exceed 24 hours a day.")
+        info.set_size_request(24, 24)
+        info.set_can_target(True)
+        hint = "Each app counts separately, so totals can exceed 24h per day."
+        info.update_property([Gtk.AccessibleProperty.LABEL], [hint])
+        self.bind_bar(info, lambda icon, _: self.show_tip(icon, icon.get_width() / 2, 0, hint))
         controls.append(info)
         return mode, controls
 
@@ -645,8 +649,6 @@ class TempoApp(Adw.Application):
         info = box(True, 4)
         info.append(time_picker)
         info.append(label(duration(total), "metric"))
-        if time_mode != "foreground":
-            info.append(label("Sum of app times · may overlap", "muted"))
         info.append(label("Combined device time" if self.scope == "all" and len(devices) > 1 else "Daily activity", "muted"))
         hero.append(info)
         chart = Gtk.DrawingArea(hexpand=True)
@@ -1262,7 +1264,7 @@ class TempoApp(Adw.Application):
         panel.append(time_picker)
         panel.append(label(duration(current["total"]), "metric"))
         if time_mode != "foreground":
-            panel.append(label("Open app times can overlap. Background time includes idle time.", "muted"))
+            panel.append(label("Background time includes idle time.", "muted"))
         if prior["has_data"]:
             diff = current["total"] - prior["total"]
             panel.append(label("Prior week: " + duration(prior["total"]) + " · " +
@@ -1288,7 +1290,7 @@ class TempoApp(Adw.Application):
             self.limited_list(panel, entries, "weekly:" + key, make_week_rank)
             if not entries: panel.append(label("No activity recorded.", "muted"))
             body.append(panel)
-        body.append(label("Website time is included in browser time. Device times are summed. Background time can overlap across apps and tabs. Visit counts are unavailable. Offline devices may have incomplete data.", "muted"))
+        body.append(label("Website time is included in browser time. Device times are summed. Visit counts are unavailable. Offline devices may have incomplete data.", "muted"))
 
     def settings_page(self, body):
         panel = card()
