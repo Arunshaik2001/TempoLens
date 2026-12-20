@@ -10,20 +10,54 @@ enum Ink {
             return NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
         })
     }
-    static let bg = adaptive((0.064, 0.071, 0.10), (0.965, 0.965, 0.985))
-    static let side = adaptive((0.09, 0.10, 0.14), (0.935, 0.935, 0.965))
-    static let card = adaptive((0.105, 0.115, 0.16), (1, 1, 1))
-    static let line = adaptive((0.16, 0.17, 0.22), (0.86, 0.86, 0.91))
-    static let text = adaptive((0.93, 0.94, 0.98), (0.15, 0.14, 0.22))
-    static let muted = adaptive((0.59, 0.62, 0.72), (0.39, 0.39, 0.49))
-    static let accent = adaptive((0.69, 0.61, 1), (0.39, 0.28, 0.80))
-    static let mint = adaptive((0.40, 0.83, 0.70), (0.12, 0.55, 0.43))
-    static let blue = adaptive((0.40, 0.66, 0.99), (0.18, 0.42, 0.83))
+    static let badge = adaptive((0.82, 0.855, 0.93), (1, 1, 1))
+    static let selection = adaptive((0.242, 0.207, 0.390), (0.39, 0.28, 0.80))
+    static let bg = adaptive((0.0471, 0.0627, 0.1020), (0.965, 0.965, 0.985))
+    static let side = adaptive((0.0784, 0.0980, 0.1608), (0.935, 0.935, 0.965))
+    static let card = adaptive((0.1098, 0.1373, 0.2000), (1, 1, 1))
+    static let line = adaptive((0.2078, 0.2510, 0.3490), (0.86, 0.86, 0.91))
+    static let text = adaptive((0.9529, 0.9608, 0.9882), (0.15, 0.14, 0.22))
+    static let muted = adaptive((0.7137, 0.7569, 0.8431), (0.39, 0.39, 0.49))
+    static let accent = adaptive((0.7333, 0.6549, 1.0000), (0.39, 0.28, 0.80))
+    static let mint = adaptive((0.3843, 0.8745, 0.7490), (0.12, 0.55, 0.43))
+    static let blue = adaptive((0.4902, 0.7922, 1.0000), (0.18, 0.42, 0.83))
 }
+// Resolve against the view environment so a manual appearance override
+// also works when the system is using the other color scheme.
+struct DashboardCanvas: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View {
+        ZStack {
+            Ink.bg
+            if scheme == .dark && contrast == .standard {
+                RadialGradient(colors: [Ink.accent.opacity(0.11), .clear],
+                               center: .topLeading, startRadius: 0, endRadius: 640)
+                RadialGradient(colors: [Ink.blue.opacity(0.075), .clear],
+                               center: .bottomTrailing, startRadius: 0, endRadius: 580)
+            }
+        }
+    }
+}
+
 struct Panel: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     func body(content: Content) -> some View {
-        content.background(Ink.card, in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Ink.line, lineWidth: 1))
+        let shape = RoundedRectangle(cornerRadius: 18)
+        let night = scheme == .dark
+        let strong = contrast == .increased
+        content.background {
+            shape.fill(Ink.card)
+                .overlay {
+                    if night && !strong {
+                        shape.fill(LinearGradient(colors: [.white.opacity(0.028), .black.opacity(0.10)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                }
+                .shadow(color: night && !strong ? .black.opacity(0.18) : .clear, radius: 8, y: 4)
+        }
+        .overlay(shape.stroke(night && strong ? Ink.muted : Ink.line, lineWidth: 1))
     }
 }
 extension View { func panel() -> some View { modifier(Panel()) } }
@@ -125,6 +159,7 @@ final class IconStore {
     }
 }
 struct ItemIcon: View {
+    @Environment(\.colorScheme) private var scheme
     let row: ActivityRow
 
     private var resolvedIcon: NSImage? {
@@ -154,7 +189,7 @@ struct ItemIcon: View {
             if let icon = resolvedIcon {
                 Image(nsImage: icon).resizable().scaledToFit()
                     .padding(row.kind == "site" ? 4 : 0)
-                    .background(row.kind == "site" ? Color.white.opacity(0.09) : .clear,
+                    .background(row.kind == "site" ? Ink.badge.opacity(scheme == .dark ? 1 : 0.09) : .clear,
                                 in: RoundedRectangle(cornerRadius: 9))
             } else {
                 ZStack {
@@ -198,6 +233,7 @@ enum TempoMotion {
 }
 
 struct SmoothSwitchStyle: ToggleStyle {
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
@@ -216,7 +252,7 @@ struct SmoothSwitchStyle: ToggleStyle {
                     Capsule()
                         .stroke(configuration.isOn ? Ink.accent.opacity(0.7) : Ink.muted.opacity(0.3), lineWidth: 1)
                     Circle()
-                        .fill(.white)
+                        .fill(scheme == .dark && configuration.isOn ? Ink.bg : Color.white)
                         .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
                         .frame(width: 18, height: 18)
                         .offset(x: configuration.isOn ? 10 : -10)
@@ -236,6 +272,7 @@ struct SmoothSwitchStyle: ToggleStyle {
 }
 
 struct SmoothSegments<Value: Hashable>: View {
+    @Environment(\.colorScheme) private var scheme
     let titles: [(String, Value)]
     @Binding var selection: Value
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -258,7 +295,7 @@ struct SmoothSegments<Value: Hashable>: View {
                         .background {
                             if selection == item.1 {
                                 RoundedRectangle(cornerRadius: 7)
-                                    .fill(Ink.accent.opacity(0.19))
+                                    .fill(scheme == .dark ? Ink.selection : Ink.accent.opacity(0.19))
                                     .overlay(RoundedRectangle(cornerRadius: 7).stroke(Ink.accent.opacity(0.25)))
                                     .matchedGeometryEffect(id: "selection", in: indicator)
                             }

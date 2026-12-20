@@ -1,7 +1,9 @@
 #!/usr/bin/python3
 import datetime as dt
 import hashlib
+from functools import lru_cache
 import math
+import cairo
 import os
 from grouping import aggregate_rows
 import weekly
@@ -16,7 +18,7 @@ import threading
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from tracker import Tracker, ROOT, SYSTEM
 from sync import SyncServer, local_address, tailscale_address, vpn_ipv4, private_write
@@ -56,6 +58,19 @@ def button(text, action, style=None):
     b.connect("clicked", lambda *_: action())
     return b
 
+def sync_button(text, action, icon=None, style=None):
+    control = button(text, action, style)
+    control.add_css_class("sync-action")
+    control.set_halign(Gtk.Align.START)
+    control.set_valign(Gtk.Align.CENTER)
+    if icon:
+        row = box(False, 7)
+        row.append(Gtk.Image.new_from_icon_name(icon))
+        row.append(label(text))
+        control.set_child(row)
+        control.update_property([Gtk.AccessibleProperty.LABEL], [text])
+    return control
+
 def expand(widget):
     widget.set_hexpand(True)
     return widget
@@ -65,7 +80,13 @@ def card():
     w.add_css_class("card")
     return w
 
-MOTION_US = 460_000
+@lru_cache(maxsize=256)
+def icon_texture(path, modified):
+    # A replacement from browser or device sync invalidates this entry.
+    return Gdk.Texture.new_from_filename(str(path))
+
+
+MOTION_US = 220_000
 
 def ease_motion(t):
     return 1 - (1 - max(0, min(1, t))) ** 3
@@ -118,10 +139,17 @@ class SmoothSwitch(Gtk.ToggleButton):
         cr.arc(radius, radius, radius - 1, math.pi / 2, 3 * math.pi / 2)
         cr.close_path()
         t = self.position
-        cr.set_source_rgb(0.48 + 0.12*t, 0.49 - 0.05*t, 0.58 + 0.38*t)
+        dark = Adw.StyleManager.get_default().get_dark()
+        if dark:
+            cr.set_source_rgb(0.34 + 0.40*t, 0.39 + 0.27*t, 0.50 + 0.50*t)
+        else:
+            cr.set_source_rgb(0.48 + 0.12*t, 0.49 - 0.05*t, 0.58 + 0.38*t)
         cr.fill()
         cr.arc(radius + t * (width - 2*radius), radius, radius - 3, 0, 2*math.pi)
-        cr.set_source_rgb(1, 1, 1)
+        if dark:
+            cr.set_source_rgb(1 - 0.88*t, 1 - 0.92*t, 1 - 0.78*t)
+        else:
+            cr.set_source_rgb(1, 1, 1)
         cr.fill()
 
 def smooth_segments(options, current, changed):
@@ -169,8 +197,9 @@ window, .root { background: #f5f5fa; color: #252638; }
     border-color: alpha(white,0.12);
     box-shadow: inset 0 1px alpha(white,0.06), 0 4px 14px alpha(black,0.12);
 }
-.sidebar { margin: 12px 0 12px 12px; padding: 24px 10px; border-radius: 28px; }
-.sidebar .eyebrow, .sidebar .brand { margin-left: 5px; }
+.sidebar { margin: 12px 0 12px 12px; padding: 20px 7px; border-radius: 28px; }
+.sidebar .eyebrow { margin-left: 5px; }
+.sidebar .brand { font-size: 16px; }
 .content { padding: 26px 24px; }
 .card { border-radius: 23px; padding: 18px; }
 .hero { border-radius: 23px; padding: 22px;
@@ -187,6 +216,12 @@ window, .root { background: #f5f5fa; color: #252638; }
     transition: background-color 220ms ease-out, border-color 220ms ease-out;
 }
 .content dropdown > button:hover, .content button.glass-action:hover { border-color: #a995ff; }
+.content button.sync-action { font-size: 14px; font-weight: 600; min-height: 22px;
+    min-width: 0; padding: 5px 13px; border-radius: 11px; }
+.content button.sync-action.reset { background: transparent; box-shadow: none; color: #a2374b; }
+.dark .content button.sync-action.reset { color: #ffadb9; }
+.content button.sync-action.reset:hover { background: alpha(#ec6378,0.12); border-color: #ec6378; }
+.content entry.sync-address { border-radius: 11px; font-size: 15px; }
 .title { font-size: 32px; font-weight: 750; }
 .brand { font-size: 19px; font-weight: 750; }
 .metric { font-size: 42px; font-weight: 700; }
@@ -198,18 +233,18 @@ window, .root { background: #f5f5fa; color: #252638; }
 .time-tip { background: #27233e; color: #ffffff; padding: 7px 12px;
     border-radius: 10px; font-size: 12px; font-weight: 600; }
 .dark .time-tip { background: #eeeaff; color: #252039; }
-.nav { transition: background-color 460ms ease-out, color 460ms ease-out; }
+.nav { transition: background-color 180ms ease-out, color 180ms ease-out; }
 button.smooth-switch { padding: 0; margin: 0; min-width: 42px; min-height: 24px;
     border: none; background: transparent; box-shadow: none; }
 button.smooth-switch:focus-visible { outline: 2px solid #a995ff; }
 .segments { border-radius: 16px; padding: 4px; }
 button.segment { border: none; box-shadow: none; background: transparent; border-radius: 13px;
-    padding: 7px 12px; transition: background-color 460ms ease-out, color 460ms ease-out; }
+    padding: 7px 12px; transition: background-color 180ms ease-out, color 180ms ease-out; }
 button.segment:checked { background: alpha(#a995ff, 0.28); color: #6945b7; }
 .dark button.segment:checked { color: #eee8ff; }
-button.nav { padding: 10px 13px; border-radius: 24px;
+button.nav { font-size: 14px; padding: 10px 8px; border-radius: 24px;
     border: 1px solid transparent; background: transparent; box-shadow: none;
-    transition: background-color 360ms ease-out, color 360ms ease-out, border-color 360ms ease-out; }
+    transition: background-color 180ms ease-out, color 180ms ease-out, border-color 180ms ease-out; }
 button.nav:hover { background-color: alpha(#9776ef,0.12); }
 button.nav:checked { background-color: alpha(#8861e9,0.18); border-color: alpha(#8354dc,0.18); color: #5031a7; }
 .dark button.nav:checked { background-color: alpha(#b69aff,0.20); color: #e3d9ff; }
@@ -220,6 +255,72 @@ progressbar progress { background: linear-gradient(to right, #7454de, #aa91fc);
     border-radius: 8px; min-height: 5px; }
 progressbar.sites progress { background: linear-gradient(to right, #427bd8, #7fb9ff); }
 progressbar trough { background: alpha(#948bb8,0.18); border-radius: 8px; min-height: 5px; }
+window.tempo-night { background: #0c101a; color: #f3f5fc; }
+window.tempo-night headerbar { background: #131926; color: #edf2ff; box-shadow: inset 0 -1px #30384e; }
+.dark:not(.contrast) .peak { color: #85ece1; font-weight: 600; font-size: 13px; }
+.dark:not(.contrast) .axis { color: #c4cbe2; font-size: 11px; }
+.dark:not(.contrast) .rank-time.app-time, .dark:not(.contrast) image.app-time { color: #c9baff; }
+.dark:not(.contrast) .rank-time.site-time, .dark:not(.contrast) image.site-time { color: #8edaff; }
+.dark:not(.contrast) .rank-time { font-size: 14px; font-weight: 600; font-feature-settings: "tnum"; }
+/* Dark appearance: opaque navigation, raised panels and inset controls. */
+.root.dark:not(.contrast) {
+    color: #f3f5fc; background-color: #0c101a;
+    background-image: radial-gradient(ellipse at left top, alpha(#6552b6,0.19), transparent 58%),
+                      radial-gradient(ellipse at right bottom, alpha(#286ca4,0.13), transparent 55%);
+}
+.dark:not(.contrast) .sidebar {
+    background: linear-gradient(to bottom, #191d30, #121725);
+    border-color: #30384e; box-shadow: inset 0 1px alpha(white,0.04);
+}
+.dark:not(.contrast) .card, .dark:not(.contrast) .activity-row {
+    background: linear-gradient(to bottom right, #1e2536, #181f2e);
+    color: #f3f5fc; border-color: #333d53;
+    box-shadow: inset 0 1px alpha(white,0.035), 0 3px 9px alpha(black,0.13);
+}
+.dark:not(.contrast) .card .card { background: #161d2b; border-color: #2e394f; }
+.dark:not(.contrast) .activity-row:hover { background: #252e43; border-color: #7468ad; }
+.dark:not(.contrast) .hero {
+    background: linear-gradient(to bottom right, #302952, #222640 48%, #143342);
+    border-color: #514b78; box-shadow: inset 0 1px alpha(white,0.075), 0 5px 14px alpha(black,0.16);
+}
+.dark:not(.contrast) .site-badge { background: #d1daed; border-radius: 9px; padding: 3px; }
+.dark:not(.contrast) .metric { color: #faf8ff; }
+.dark:not(.contrast) .muted { color: #b6c1d7; }
+.dark:not(.contrast) .eyebrow { color: #c4b7ff; }
+.dark:not(.contrast) button.nav, .dark:not(.contrast) button.segment { color: #bbc5dc; }
+.dark:not(.contrast) button.nav:hover, .dark:not(.contrast) button.segment:hover {
+    color: #f7f8ff; background: #282f47;
+}
+.dark:not(.contrast) .segments { background: #111725; border-color: #303950; box-shadow: none; }
+.dark:not(.contrast) button.nav:checked, .dark:not(.contrast) button.segment:checked {
+    color: #f6f3ff; background: linear-gradient(to right, #44386c, #312c53);
+    border-color: #60548e; box-shadow: inset 0 1px alpha(white,0.05);
+}
+.dark:not(.contrast) button.nav:checked image { color: #d1bdff; }
+.dark:not(.contrast) .content entry, .dark:not(.contrast) .content searchentry {
+    background: #101623; color: #eef2ff; border-color: #404b64; box-shadow: none;
+}
+.dark:not(.contrast) .content entry:focus-within, .dark:not(.contrast) .content searchentry:focus-within {
+    border-color: #b59cff; box-shadow: 0 0 0 2px alpha(#a68aff,0.18);
+}
+.dark:not(.contrast) .content dropdown > button,
+.dark:not(.contrast) .content button.glass-action:not(.accent):not(.reset):not(.suggested-action) {
+    background: #293349; color: #edf2ff; border-color: #424e68; box-shadow: inset 0 1px alpha(white,0.045);
+}
+.dark:not(.contrast) .content dropdown > button:hover,
+.dark:not(.contrast) .content button.glass-action:not(.accent):not(.reset):not(.suggested-action):hover {
+    background: #35405b; border-color: #8376bc;
+}
+.dark:not(.contrast) .content button.accent, .dark:not(.contrast) .content button.suggested-action {
+    background: #bba7ff; color: #1e1538; border-color: #cbbaff;
+}
+.dark:not(.contrast) .content button.accent:hover, .dark:not(.contrast) .content button.suggested-action:hover {
+    background: #d1c2ff;
+}
+.dark:not(.contrast) progressbar trough { background: #343e55; }
+.dark:not(.contrast) progressbar progress { background: linear-gradient(to right, #9474ff, #c9afff); }
+.dark:not(.contrast) progressbar.sites progress { background: linear-gradient(to right, #519cfa, #7ed9ff); }
+.dark:not(.contrast) separator { background: #37425a; }
 .root.contrast, .root.contrast .sidebar, .root.contrast .card, .root.contrast .hero,
 .root.contrast .segments, .root.contrast .activity-row {
     background: @window_bg_color; color: @window_fg_color; border-color: currentColor; box-shadow: none;
@@ -244,6 +345,8 @@ class TempoApp(Adw.Application):
         self.compact_lists = False
         self.tip_owner = None
         self.last_view = None
+        self.pending_view = 0
+        self.render_devices = None
         self.bar_targets = []
         self.kind = "app"
         self.search = ""
@@ -392,13 +495,14 @@ class TempoApp(Adw.Application):
             self.theme_changed()
             self.sidebar = box(True, 6)
             self.sidebar.add_css_class("sidebar")
-            self.sidebar.set_size_request(190, -1)
+            self.sidebar.set_hexpand(False)
+            self.sidebar.set_size_request(200, -1)
             self.root.append(self.sidebar)
             brand = box(True, 3)
             brand.set_margin_bottom(24)
-            identity = box(False, 9)
+            identity = box(False, 6)
             mark = Gtk.Image.new_from_file(str(HERE / "browser-extension/icon.png"))
-            mark.set_pixel_size(34)
+            mark.set_pixel_size(28)
             identity.append(mark)
             identity.append(label("TempoLens", "brand"))
             brand.append(identity)
@@ -417,7 +521,7 @@ class TempoApp(Adw.Application):
             )
             for name, icon in sections:
                 b = Gtk.ToggleButton()
-                row = box(False, 11)
+                row = box(False, 7)
                 image = Gtk.Image.new_from_icon_name(icon)
                 image.set_pixel_size(16)
                 row.append(image)
@@ -443,6 +547,9 @@ class TempoApp(Adw.Application):
     def setup_overlay(self):
         self.overlay = Gtk.Overlay(hexpand=True, vexpand=True)
         self.overlay.set_child(self.scroll)
+        self.pages = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)
+        self.pages.connect("notify::transition-running", self.release_previous)
+        self.scroll.set_child(self.pages)
         self.tip_layer = Gtk.Fixed(can_target=False, can_focus=False)
         self.overlay.add_overlay(self.tip_layer)
         self.overlay.set_clip_overlay(self.tip_layer, True)
@@ -489,20 +596,39 @@ class TempoApp(Adw.Application):
         widget.connect("unmap", lambda *_: self.hide_tip(widget))
         widget.add_controller(motion)
 
+    def release_previous(self, stack, *_):
+        if stack.get_transition_running(): return
+        current = stack.get_visible_child()
+        for child in list(stack):
+            if child != current:
+                stack.remove(child)
+
+    def queue_view(self, delay=0):
+        # Let the current control finish its signal and animation before
+        # replacing it. A second click supersedes the pending render.
+        if self.pending_view:
+            GLib.source_remove(self.pending_view)
+        def apply():
+            self.pending_view = 0
+            self.render()
+            return False
+        self.pending_view = (GLib.timeout_add(delay, apply)
+                             if delay and animations_enabled() else GLib.idle_add(apply))
+
     def animate_view(self, body):
         if not animations_enabled(): return
-        targets = self.bar_targets
+        targets = list(self.bar_targets)
         chart = self.hour_chart
-        start = GLib.get_monotonic_time()
-        body.set_opacity(0.72)
+        if not targets and chart is None: return
         for bar, _ in targets: bar.set_fraction(0)
         if chart is not None: chart.reveal = 0
-
+        start = None
         def tick(widget, clock):
-            elapsed = max(0, clock.get_frame_time() - start)
-            t = min(1, elapsed / MOTION_US)
+            nonlocal start
+            now = clock.get_frame_time()
+            if start is None: start = now
+            t = min(1, (now - start) / 320_000)
             amount = ease_motion(t)
-            widget.set_opacity(0.72 + 0.28 * amount)
             if chart is not None:
                 chart.reveal = amount
                 chart.queue_draw()
@@ -514,12 +640,15 @@ class TempoApp(Adw.Application):
     def fade_content(self, widget):
         if not animations_enabled(): return
         start = GLib.get_monotonic_time()
+        if getattr(widget, "fade_id", 0):
+            widget.remove_tick_callback(widget.fade_id)
         widget.set_opacity(0.7)
         def tick(w, clock):
             t = min(1, max(0, clock.get_frame_time() - start) / MOTION_US)
             w.set_opacity(0.7 + 0.3 * ease_motion(t))
+            if t >= 1: w.fade_id = 0
             return t < 1
-        widget.add_tick_callback(tick)
+        widget.fade_id = widget.add_tick_callback(tick)
 
     def hide_window(self, *_):
         self.tracker.save()
@@ -536,8 +665,10 @@ class TempoApp(Adw.Application):
             else: setup.remove_css_class("dark")
         if self.window and hasattr(self, "root"):
             if self.style.get_dark():
+                self.window.add_css_class("tempo-night")
                 self.root.add_css_class("dark")
             else:
+                self.window.remove_css_class("tempo-night")
                 self.root.remove_css_class("dark")
 
         for surface in (setup, getattr(self, "root", None)):
@@ -559,7 +690,7 @@ class TempoApp(Adw.Application):
         if hasattr(self, "scroll"): self.render()
 
     def refresh(self):
-        if self.tip_owner is not None: return True
+        if self.tip_owner is not None or self.pending_view or self.pages.get_transition_running(): return True
         if self.window and self.window.get_visible():
             if self.page == "Settings" and hasattr(self, "permission_status_label"):
                 self.permission_status_label.set_text(self.notification_status_text())
@@ -597,12 +728,47 @@ class TempoApp(Adw.Application):
 
     def render(self):
         if not hasattr(self, "scroll"): return
+        if self.pending_view:
+            GLib.source_remove(self.pending_view)
+            self.pending_view = 0
         self.hide_tip()
         self.bar_targets = []
         self.hour_chart = None
         body = box(True, 20)
         body.add_css_class("content")
-        self.scroll.set_child(body)
+        # Share one snapshot across controls, current and prior week, and rows.
+        self.render_devices = None
+        try:
+            if self.page in ("Today", "Weekly insights", "History", "Applications"):
+                self.render_devices = self.devices()
+            self.build_view(body)
+        finally:
+            self.render_devices = None
+        view = (self.page, self.scope, self.kind, self.settings.get("mergeDevices", True),
+                self.settings.get("mergeBrowsers", True), getattr(self, "report_date", None),
+                getattr(self, "week_date", None), self.settings.get("reportTimes", {}).get(self.page),
+                self.settings.get("syncTransport"), self.settings.get("syncEnabled"))
+        different_page = self.last_view is None or self.page != self.last_view[0]
+        transition = self.last_view is not None and view != self.last_view and animations_enabled()
+        self.pages.set_transition_duration(205 if different_page else 165)
+        self.pages.set_transition_type(Gtk.StackTransitionType.CROSSFADE if transition
+                                       else Gtk.StackTransitionType.NONE)
+        if different_page:
+            self.scroll.get_vadjustment().set_value(0)
+        # Cancel an interrupted transition before adding another page.
+        if self.pages.get_transition_running():
+            current = self.pages.get_visible_child()
+            for child in list(self.pages):
+                if child != current:
+                    self.pages.remove(child)
+        self.pages.add_child(body)
+        self.pages.set_visible_child(body)
+        self.release_previous(self.pages)
+        if self.last_view is None:
+            self.animate_view(body)
+        self.last_view = view
+
+    def build_view(self, body):
         if self.page == "Device sync":
             heading = box(False)
             heading.append(expand(label(self.page, "title")))
@@ -618,15 +784,11 @@ class TempoApp(Adw.Application):
         elif self.page == "Browsers": self.browsers(body)
         elif self.page == "Device sync": self.sync_page(body)
         else: self.settings_page(body)
-        view = (self.page, self.scope, self.settings.get("mergeDevices", True),
-                self.kind, getattr(self, "report_date", None))
-        if view != self.last_view:
-            self.animate_view(body)
-            self.last_view = view
 
     def devices(self):
-        peers = self.server.peers
-        return {"local": self.tracker.snapshot(), **peers}
+        if self.render_devices is not None:
+            return self.render_devices
+        return {"local": self.tracker.snapshot(), **self.server.peers}
 
     def buckets(self, include_installed=False):
         devices = self.devices()
@@ -652,7 +814,7 @@ class TempoApp(Adw.Application):
         def change_browser_merge(widget, _):
             self.settings["mergeBrowsers"] = widget.get_active()
             self.save_ui()
-            self.render()
+            self.queue_view(180)
         merge.connect("notify::active", change_browser_merge)
         options.append(merge)
         body.append(options)
@@ -670,7 +832,7 @@ class TempoApp(Adw.Application):
             def change(w, _):
                 self.settings["mergeDevices"] = w.get_active()
                 self.save_ui()
-                self.render()
+                self.queue_view(180)
             toggle.connect("notify::active", change)
             line.append(label("Merge matching apps and websites"))
             line.append(toggle)
@@ -688,7 +850,7 @@ class TempoApp(Adw.Application):
             if index >= len(weekly.TIME_MODES): return
             selections[self.page] = weekly.TIME_MODES[index]
             self.save_ui()
-            self.render()
+            self.queue_view()
         picker.connect("notify::selected", change)
         controls = box(False, 6)
         controls.append(picker)
@@ -728,6 +890,12 @@ class TempoApp(Adw.Application):
         info = box(True, 4)
         info.append(time_picker)
         info.append(label(duration(total), "metric"))
+        style = Adw.StyleManager.get_default()
+        peak = hours.index(max(hours))
+        if hours[peak]:
+            summary = label(f"Peak {peak:02}:00 · {duration(hours[peak])}", "peak")
+            style.bind_property("dark", summary, "visible", GObject.BindingFlags.SYNC_CREATE)
+            info.append(summary)
         hero.append(info)
         chart = Gtk.DrawingArea(hexpand=True)
         chart.set_content_width(220)
@@ -753,8 +921,34 @@ class TempoApp(Adw.Application):
         def draw(_area, cr, width, height):
             gap = 3
             w = max(1, (width - 23 * gap) / 24)
+            dark = Adw.StyleManager.get_default().get_dark()
+            if dark:
+                cr.set_source_rgba(0.8, 0.85, 1, 0.12)
+                for n in range(4):
+                    cr.rectangle(0, round(8 + n * (height - 8) / 4), width, 1)
+                cr.fill()
             for i, value in enumerate(hours):
                 h = max(3, (height - 8) * value / maximum * _area.reveal)
+                if dark:
+                    x, y = i * (w + gap), height - h
+                    if self.tip_owner is _area and _area.hover_hour == i:
+                        cr.set_source_rgb(0.56, 0.90, 1)
+                    elif i == peak and value:
+                        cr.set_source_rgb(0.48, 0.90, 0.84)
+                    elif value:
+                        gradient = cairo.LinearGradient(0, y, 0, height)
+                        gradient.add_color_stop_rgb(0, 0.82, 0.73, 1)
+                        gradient.add_color_stop_rgb(1, 0.55, 0.43, 0.96)
+                        cr.set_source(gradient)
+                    else:
+                        cr.set_source_rgba(0.83, 0.80, 1, 0.30)
+                    r = min(3, w / 2, h / 2)
+                    cr.move_to(x, height)
+                    cr.arc(x+r, y+r, r, math.pi, 1.5*math.pi)
+                    cr.arc(x+w-r, y+r, r, 1.5*math.pi, 2*math.pi)
+                    cr.line_to(x+w, height)
+                    cr.fill()
+                    continue
                 if self.tip_owner is _area and _area.hover_hour == i:
                     cr.set_source_rgba(0.47, 0.32, 0.87, 1)
                 else:
@@ -762,7 +956,16 @@ class TempoApp(Adw.Application):
                 cr.rectangle(i * (w + gap), height - h, w, h)
                 cr.fill()
         chart.set_draw_func(draw)
-        hero.append(chart)
+        plot = box(True, 6)
+        plot.append(chart)
+        axis = box(False, 0)
+        for hour in range(0, 25, 6):
+            if hour:
+                axis.append(expand(box(False, 0)))
+            axis.append(label(f"{hour:02}:00", "axis"))
+        style.bind_property("dark", axis, "visible", GObject.BindingFlags.SYNC_CREATE)
+        plot.append(axis)
+        hero.append(plot)
         body.append(hero)
         if self.scope == "all" and len(devices) > 1 and not self.settings.get("mergeDevices", True):
             for key, device in devices.items():
@@ -796,7 +999,7 @@ class TempoApp(Adw.Application):
         extra = box(True, 8)
         reveal = Gtk.Revealer()
         reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-        reveal.set_transition_duration(460)
+        reveal.set_transition_duration(230)
         reveal.set_child(extra)
         loaded = False
         def update(expanded):
@@ -827,7 +1030,13 @@ class TempoApp(Adw.Application):
             rows = self.aggregate(buckets, kind, visible=True, time_mode=time_mode)
             panel = card()
             panel.set_valign(Gtk.Align.START)
-            panel.append(label(title, "heading"))
+            header = box(False, 8)
+            symbol = Gtk.Image(icon_name="view-grid-symbolic" if kind == "app" else "web-browser-symbolic")
+            symbol.add_css_class(kind + "-time")
+            Adw.StyleManager.get_default().bind_property("dark", symbol, "visible", GObject.BindingFlags.SYNC_CREATE)
+            header.append(symbol)
+            header.append(label(title, "heading"))
+            panel.append(header)
             if not rows: panel.append(label("No activity yet", "muted"))
             maximum = max((r["total"] for r in rows), default=1)
             def make_rank(row, maximum=maximum, kind=kind):
@@ -848,7 +1057,7 @@ class TempoApp(Adw.Application):
     def change_scope(self, scope):
         if scope != self.scope:
             self.scope = scope
-            self.render()
+            self.queue_view()
 
     def shift_day(self, amount):
         target = self.report_date + dt.timedelta(days=amount)
@@ -872,9 +1081,12 @@ class TempoApp(Adw.Application):
         for ident in ids:
             key = ("app:" if row["kind"] == "app" else "") + ident
             path = ROOT / "Icons" / (hashlib.sha256(key.lower().encode()).hexdigest() + ".png")
-            if path.exists():
-                icon.set_from_file(str(path))
+            try:
+                icon.set_from_paintable(icon_texture(path, path.stat().st_mtime_ns))
+                if row["kind"] == "site": icon.add_css_class("site-badge")
                 break
+            except (OSError, GLib.Error):
+                continue
         else:
             if row["kind"] == "site": icon.set_from_icon_name("web-browser-symbolic")
             else:
@@ -937,7 +1149,16 @@ class TempoApp(Adw.Application):
                 stacked.append(actions)
                 return stacked
             line.append(actions)
-        else: line.append(label(duration(row["total"]), "muted"))
+        else:
+            elapsed = label(duration(row["total"]), "muted")
+            if time_mode:
+                elapsed.add_css_class("rank-time")
+                elapsed.add_css_class(row["kind"] + "-time")
+                if not row["system"]:
+                    Adw.StyleManager.get_default().bind_property(
+                        "dark", timing, "visible",
+                        GObject.BindingFlags.SYNC_CREATE | GObject.BindingFlags.INVERT_BOOLEAN)
+            line.append(elapsed)
         return line
 
     def applications(self, body):
@@ -1057,6 +1278,8 @@ class TempoApp(Adw.Application):
                 pass
             status.set_text(f"Could not open {store}. Check your browser installation.")
 
+        default = Gio.AppInfo.get_default_for_uri_scheme("https")
+        default_id = default.get_id() if default else None
         for name, desktop_ids in (
             ("Brave", ("brave-browser.desktop", "brave_brave.desktop", "com.brave.Browser.desktop")),
             ("Chrome", ("google-chrome.desktop", "google-chrome-stable.desktop", "com.google.Chrome.desktop")),
@@ -1065,7 +1288,7 @@ class TempoApp(Adw.Application):
             store = "Firefox Add-ons" if name == "Firefox" else "Chrome Web Store"
             target = "https://addons.mozilla.org/firefox/addon/tempolens/" if name == "Firefox" else url
             browser = None
-            for desktop_id in desktop_ids:
+            for desktop_id in sorted(desktop_ids, key=lambda ident: ident != default_id):
                 try:
                     browser = Gio.DesktopAppInfo.new(desktop_id)
                 except (TypeError, GLib.Error):
@@ -1074,13 +1297,14 @@ class TempoApp(Adw.Application):
                     break
             line = card()
             line.append(label(name, "heading"))
-            status = label(connection(name), "muted")
+            status = label(connection(name) if browser else "Not installed", "muted")
             line.append(status)
             if browser and target:
-                line.append(button(f"Open {store}", lambda app=browser, text=status, link=target, title=store:
-                                   launch(app, text, link, title), "suggested-action"))
-            elif target:
-                line.append(Gtk.LinkButton.new_with_label(target, f"Open {store} in default browser"))
+                store_button = button(f"Open {store}",
+                    lambda app=browser, text=status, link=target, title=store:
+                        launch(app, text, link, title), "suggested-action")
+                store_button.set_halign(Gtk.Align.START)
+                line.append(store_button)
             body.append(line)
 
     def save_ui(self):
@@ -1111,7 +1335,7 @@ class TempoApp(Adw.Application):
             panel.append(label("Connect both devices to the same Tailscale network. Internet access is required on both.", "muted"))
             address = tailscale_address()
             panel.append(label("Tailscale IPv4: " + (address or "Not connected"), "muted"))
-            panel.append(button("Refresh Tailscale status", self.render))
+            panel.append(sync_button("Refresh status", self.render, "view-refresh-symbolic"))
             if not address:
                 panel.append(label("Install Tailscale and sign in on Ubuntu, then refresh.", "muted"))
         elif transport == "vpn":
@@ -1125,15 +1349,19 @@ class TempoApp(Adw.Application):
             panel.append(label("Allowed Mac VPN address", "muted"))
             panel.append(self.vpn_peer)
             self.vpn_message = label("", "muted")
-            panel.append(button("Save VPN addresses", self.save_vpn_addresses))
+            panel.append(sync_button("Save VPN addresses", self.save_vpn_addresses))
             panel.append(self.vpn_message)
         else:
             panel.append(label("Both devices must be reachable on the same local network.", "muted"))
             self.sync_host = Gtk.Entry(text=self.settings.get("host", local_address()))
             self.sync_host.set_placeholder_text("Ubuntu LAN address")
             panel.append(label("Ubuntu network address", "muted"))
-            panel.append(self.sync_host)
-            panel.append(button("Save address", self.save_address))
+            address_row = box(False, 10)
+            self.sync_host.add_css_class("sync-address")
+            self.sync_host.set_width_chars(22)
+            address_row.append(self.sync_host)
+            address_row.append(sync_button("Save address", self.save_address))
+            panel.append(address_row)
         line = box(False)
         line.append(expand(label("Enable sync server")))
         toggle = SmoothSwitch(active=bool(self.settings.get("syncEnabled")))
@@ -1146,10 +1374,13 @@ class TempoApp(Adw.Application):
             code = self.server.pairing_code(host)
             def copy():
                 Gdk.Display.get_default().get_clipboard().set(code)
-            panel.append(button("Copy pairing code", copy, "accent"))
+            panel.append(Gtk.Separator())
+            actions = box(False, 10)
+            actions.append(sync_button("Copy pairing code", copy, "edit-copy-symbolic", "accent"))
+            actions.append(sync_button("Reset pairing code", self.reset_pairing, "view-refresh-symbolic", "reset"))
+            panel.append(actions)
             panel.append(label("On Mac, select the same sync mode and paste this code.", "muted"))
-            panel.append(button("Reset pairing code", self.reset_pairing))
-            panel.append(label("Resetting requires paired Macs to pair again in either mode.", "muted"))
+            panel.append(label("Resetting the code means you’ll need to pair your Mac again.", "muted"))
         else:
             panel.append(label("Waiting for Tailscale to reconnect." if self.settings.get("syncEnabled") and transport == "tailscale"
                                else "Enable the server to generate a pairing code.", "muted"))
@@ -1160,7 +1391,7 @@ class TempoApp(Adw.Application):
         for ident, peer in list(self.server.peers.items()):
             row = box(False)
             row.append(expand(label(peer["name"] + " · " + peer["platform"])))
-            row.append(button("Forget", lambda i=ident: self.forget_peer(i)))
+            row.append(sync_button("Forget", lambda i=ident: self.forget_peer(i)))
             body.append(row)
 
     def change_transport(self, transport):
@@ -1198,7 +1429,7 @@ class TempoApp(Adw.Application):
             # Keep Tailscale sync enabled so it can resume when the VPN reconnects.
             self.settings["syncEnabled"] = enabled and transport == "tailscale"
         self.save_ui()
-        GLib.idle_add(self.render)
+        self.queue_view(180)
 
     def save_vpn_addresses(self):
         try:
@@ -1422,7 +1653,7 @@ class TempoApp(Adw.Application):
         explanation = label("Weekly summaries require notification permission and the weekly switch. Delivery resumes when TempoLens runs after a missed week.", "muted")
         explanation.set_wrap(True)
         panel.append(explanation)
-        panel.append(button("Open Notification Settings", self.open_notification_settings))
+        panel.append(sync_button("Open Notification Settings", self.open_notification_settings))
         body.append(panel)
         panel = card()
         panel.append(label("Appearance", "heading"))
@@ -1446,6 +1677,7 @@ class TempoApp(Adw.Application):
         panel.append(line)
         idle_values = [60, 300, 600, 900]
         idle_choice = Gtk.DropDown.new_from_strings(["1 minute", "5 minutes", "10 minutes", "15 minutes"])
+        idle_choice.set_halign(Gtk.Align.START)
         current = self.tracker.state["idleSeconds"]
         idle_choice.set_selected(idle_values.index(current) if current in idle_values else 1)
         def change_idle(w, _):
@@ -1479,7 +1711,7 @@ class TempoApp(Adw.Application):
         status.append(label("Connected" if self.tracker.bridge else "Unavailable. Enable the TempoLens Activity Bridge GNOME extension.", "muted"))
         status.append(label("Focused app: " + self.tracker.focus, "muted"))
         status.append(label("Screen locked" if self.tracker.locked else "Idle" if self.tracker.idle else "Active", "muted"))
-        status.append(button("Stop TempoLens", self.stop))
+        status.append(sync_button("Stop TempoLens", self.stop))
         body.append(status)
 
     def toggle_pause(self):

@@ -24,6 +24,8 @@ struct Shell: View {
     @AppStorage("weeklyEnabled") private var weeklyEnabled = false
     @AppStorage("appearance") private var appearance = "System"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var systemScheme
+    private var night: Bool { (colorScheme ?? systemScheme) == .dark }
     private var colorScheme: ColorScheme? {
         appearance == "Dark" ? .dark : appearance == "Light" ? .light : nil
     }
@@ -51,7 +53,7 @@ struct Shell: View {
                 .padding(.horizontal, 32).padding(.top, 36).padding(.bottom, 32)
                 .frame(maxWidth: 1200, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-            }.background(Ink.bg)
+            }.background { DashboardCanvas() }
         }
         .frame(minWidth: 930, minHeight: 650)
         .foregroundStyle(Ink.text).preferredColorScheme(colorScheme)
@@ -90,7 +92,7 @@ struct Shell: View {
                     }
                     .foregroundStyle(page == item ? Ink.text : Ink.muted)
                     .padding(.horizontal, 12).frame(height: 37)
-                    .background(page == item ? Ink.accent.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 9))
+                    .background(page == item ? (night ? Ink.selection : Ink.accent.opacity(0.16)) : .clear, in: RoundedRectangle(cornerRadius: 9))
                     .overlay(alignment: .leading) {
                         if page == item { Capsule().fill(Ink.accent).frame(width: 3, height: 17).padding(.leading, 2) }
                     }
@@ -293,7 +295,8 @@ struct Shell: View {
         }
     }
     func hero(_ day: String) -> some View {
-        HStack(alignment: .center, spacing: 24) {
+        let hours = tracker.hourly(day, time: reportTime)
+        return HStack(alignment: .center, spacing: 24) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 6) {
                     reportTimeMenu
@@ -302,13 +305,19 @@ struct Shell: View {
                 Text(duration(tracker.activityTotal(day, time: reportTime)))
                     .font(.system(size: 43, weight: .semibold, design: .rounded)).tracking(-2)
                     .contentTransition(.numericText())
+                if night, let peak = hours.max(), peak > 0, let hour = hours.firstIndex(of: peak) {
+                    Text(String(format: "Peak %02d:00 · ", hour) + duration(peak))
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.mint)
+                }
             }.frame(minWidth: 185, alignment: .leading).zIndex(1)
-            HourChart(hours: tracker.hourly(day, time: reportTime)).frame(maxWidth: .infinity)
+            HourChart(hours: hours).frame(maxWidth: .infinity)
         }.padding(24).frame(maxWidth: .infinity, minHeight: 175, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: 20).fill(LinearGradient(colors: [
-                    Ink.accent.opacity(0.15), Ink.card
-                ], startPoint: .topLeading, endPoint: .bottomTrailing))
+                RoundedRectangle(cornerRadius: 20).fill(LinearGradient(colors: night ? [
+                    Color(red: 0.19, green: 0.16, blue: 0.32),
+                    Color(red: 0.13, green: 0.15, blue: 0.25),
+                    Color(red: 0.08, green: 0.20, blue: 0.26)
+                ] : [Ink.accent.opacity(0.15), Ink.card], startPoint: .topLeading, endPoint: .bottomTrailing))
             }.overlay(RoundedRectangle(cornerRadius: 20).stroke(Ink.accent.opacity(0.20)))
     }
     func rankingPair(_ apps: [ActivityRow], _ sites: [ActivityRow]) -> some View {
@@ -348,11 +357,13 @@ struct Shell: View {
                             }
                             Spacer(minLength: 4)
                             Text(duration(row.total)).font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .foregroundStyle(Ink.muted).monospacedDigit()
+                                .foregroundStyle(night ? tint : Ink.muted).monospacedDigit()
                         }
                         GeometryReader { geo in
                             Capsule().fill(Ink.line)
-                            Capsule().fill(tint.opacity(0.8))
+                            Capsule().fill(LinearGradient(
+                                colors: night ? [tint.opacity(0.74), tint] : [tint.opacity(0.8), tint.opacity(0.8)],
+                                startPoint: .leading, endPoint: .trailing))
                                 .frame(width: max(3, geo.size.width * row.total / max(1, rows.first?.total ?? 1)))
                         }.frame(height: 4)
                     }
@@ -642,10 +653,21 @@ struct Shell: View {
     }
 }
 struct HourChart: View {
+    @Environment(\.colorScheme) private var scheme
+    private var night: Bool { scheme == .dark }
     let hours: [Double]
     @State private var hoveredHour: Int?
     @State private var revealed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func barColors(_ hour: Int) -> [Color] {
+        if !night { return [Ink.accent, Ink.accent.opacity(0.48)] }
+        if hoveredHour == hour { return [Ink.blue, Ink.mint] }
+        if let peak = hours.max(), peak > 0, hours.firstIndex(of: peak) == hour {
+            return [Ink.mint, Ink.mint.opacity(0.8)]
+        }
+        return [Color(red: 0.82, green: 0.73, blue: 1), Color(red: 0.55, green: 0.43, blue: 0.96)]
+    }
 
     private func hourLabel(_ hour: Int) -> String {
         String(format: "%02d:00–%02d:00", hour, hour + 1)
@@ -667,8 +689,8 @@ struct HourChart: View {
                     HStack(alignment: .bottom, spacing: 3) {
                         ForEach(0..<24) { hour in
                             RoundedRectangle(cornerRadius: 3)
-                                .fill(LinearGradient(colors: [Ink.accent, Ink.accent.opacity(0.48)], startPoint: .top, endPoint: .bottom))
-                                .opacity(hoveredHour == hour ? 1 : hours[hour] > 0 ? 0.85 : 0.18)
+                                .fill(LinearGradient(colors: barColors(hour), startPoint: .top, endPoint: .bottom))
+                                .opacity(hoveredHour == hour ? 1 : hours[hour] > 0 ? (night ? 1 : 0.85) : 0.18)
                                 .frame(width: width, height: max(3, (geo.size.height - 5) * hours[hour] / maxValue))
                                 .scaleEffect(x: 1, y: revealed ? 1 : 0.05, anchor: .bottom)
                         }
