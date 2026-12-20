@@ -176,13 +176,12 @@ struct Shell: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     reportTimeMenu
-                    Image(systemName: "info.circle").foregroundStyle(Ink.muted)
-                        .accessibilityLabel("Each app counts separately, so totals can exceed 24 hours a day.").help("Each app counts separately, so totals can exceed 24 hours a day.")
+                    ReportTimeInfo()
                 }
                 Text(WeeklyDelivery.duration(current.total))
                     .font(.system(size: 38, weight: .bold, design: .rounded)).monospacedDigit()
                 if reportTime != .foreground {
-                    Text("Open app times can overlap. Background time includes idle time.")
+                    Text("Background time includes idle time.")
                         .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 }
                 if prior.hasData {
@@ -192,7 +191,7 @@ struct Shell: View {
                 } else { Text("No prior week data available.") }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
             rankingPair(weeklyRows(current.apps, kind: "app"), weeklyRows(current.sites, kind: "site"))
-            Text("Website time is included in browser time. Totals sum devices in the selected scope. Background time can overlap across apps and tabs. Visit counts are unavailable in hourly history. Offline devices may have incomplete data.")
+            Text("Website time is included in browser time. Totals sum devices in the selected scope. Visit counts are unavailable in hourly history. Offline devices may have incomplete data.")
                 .font(.system(size: 13)).foregroundStyle(Ink.muted)
         }
     }
@@ -294,16 +293,11 @@ struct Shell: View {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 6) {
                     reportTimeMenu
-                    Image(systemName: "info.circle").foregroundStyle(Ink.muted)
-                        .accessibilityLabel("Each app counts separately, so totals can exceed 24 hours a day.").help("Each app counts separately, so totals can exceed 24 hours a day.")
+                    ReportTimeInfo()
                 }
                 Text(duration(tracker.activityTotal(day, time: reportTime)))
                     .font(.system(size: 43, weight: .semibold, design: .rounded)).tracking(-2)
                     .contentTransition(.numericText())
-                if reportTime != .foreground {
-                    Text("Sum of app times · may overlap")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-                }
                 HStack(spacing: 7) {
                     StatusDot(color: tracker.state.paused || tracker.idle || tracker.locked ? .orange : Ink.mint)
                     Text(page == .history ? "Daily total" : tracker.state.paused ? "Tracking paused" : tracker.locked ? "Screen locked" : tracker.idle ? "Mac is idle" : tracker.reportDevice == "all" && !tracker.remoteDevices.isEmpty ? "Combined device time" : "Activity report")
@@ -713,5 +707,31 @@ struct HourChart: View {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.36)) { revealed = true }
         }
         .accessibilityLabel("Hourly foreground activity")
+    }
+}
+
+private struct ReportTimeInfo: View {
+    @State private var hovering = false
+    private let hint = "Each app counts separately, so totals can exceed 24h per day."
+
+    var body: some View {
+        Image(systemName: "info.circle")
+            .foregroundStyle(Ink.muted)
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
+            .accessibilityLabel(hint)
+            .onHover { hovering = $0 }
+            .overlay {
+                if hovering {
+                    Text(hint)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                        .fixedSize()
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .background(Color.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 8))
+                        .offset(x: 70, y: -31)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
