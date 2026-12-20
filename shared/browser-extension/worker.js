@@ -4,7 +4,7 @@ const fixedBrowser = scheme === "moz-extension:" ? "Firefox" :
   scheme === "safari-web-extension:" ? "Safari" : null;
 const HOST = "com.tempolens.host";
 let pending = false;
-let running = false;
+let running = null;
 
 async function browserName() {
   if (fixedBrowser) return fixedBrowser;
@@ -92,38 +92,49 @@ async function collectIcons(tabs, reports) {
   return {iconCache, sent};
 }
 
-async function snapshot() {
+function snapshot() {
   pending = true;
-  if (running) return;
-  running = true;
-  while (pending) {
-    pending = false;
-    try {
-      const browser = await browserName();
-      // Local storage is isolated by browser profile and survives restarts.
-      const { paused = false, profileId } = await api.storage.local.get(["paused", "profileId"]);
-      const profile = profileId || crypto.randomUUID();
-      if (!profileId) await api.storage.local.set({profileId:profile});
-      const windows = await api.windows.getAll({populate: true});
-      const sourceTabs = paused ? [] : windows.flatMap(w => (w.tabs || [])
-        .filter(t => !w.incognito && !t.incognito && domainOf(t.url))
-        .map(t => ({url:t.url, favIconUrl:t.favIconUrl, id:String(t.id), domain:domainOf(t.url), selected:!!t.active && !!w.focused})));
-      const tabs = sourceTabs.map(({id, domain, selected}) => ({id, domain, selected}));
-      const {iconCache, sent} = await collectIcons(sourceTabs, tabs);
-      const response = await api.runtime.sendNativeMessage(browser === "Safari" ? "com.tempolens.mac" : HOST, {type:"snapshot", browser, profile, paused, tabs});
-      if (!response || !response.ok) throw new Error(response?.error || "Local app connection failed");
-      const updates = {};
-      if (sent.size) {
-        for (const domain of sent) iconCache[domain].sentAt = Date.now();
-        updates.iconCache = iconCache;
-      }
-      await api.storage.local.set({...updates, status:"connected", platform:response.platform || "TempoLens", lastSync:Date.now(), tabCount:tabs.length,
-        activeDomain:(tabs.find(t => t.selected) || {}).domain || "", sites: [...new Set(tabs.map(t => t.domain))].sort()});
-    } catch (e) {
-      await api.storage.local.set({status:"disconnected", error:String(e.message || e)});
+  // Refresh callers must wait for the queued pass, even during a heartbeat.
+  if (!running) running = drainSnapshots();
+  return running;
+}
+
+async function drainSnapshots() {
+  try {
+    while (pending) {
+      pending = false;
+      await sendSnapshot();
     }
+  } finally {
+    running = null;
   }
-  running = false;
+}
+
+async function sendSnapshot() {
+  try {
+    const browser = await browserName();
+    // Local storage is isolated by browser profile and survives restarts.
+    const { paused = false, profileId } = await api.storage.local.get(["paused", "profileId"]);
+    const profile = profileId || crypto.randomUUID();
+    if (!profileId) await api.storage.local.set({profileId:profile});
+    const windows = await api.windows.getAll({populate: true});
+    const sourceTabs = paused ? [] : windows.flatMap(w => (w.tabs || [])
+      .filter(t => !w.incognito && !t.incognito && domainOf(t.url))
+      .map(t => ({url:t.url, favIconUrl:t.favIconUrl, id:String(t.id), domain:domainOf(t.url), selected:!!t.active && !!w.focused})));
+    const tabs = sourceTabs.map(({id, domain, selected}) => ({id, domain, selected}));
+    const {iconCache, sent} = await collectIcons(sourceTabs, tabs);
+    const response = await api.runtime.sendNativeMessage(browser === "Safari" ? "com.tempolens.mac" : HOST, {type:"snapshot", browser, profile, paused, tabs});
+    if (!response || !response.ok) throw new Error(response?.error || "Local app connection failed");
+    const updates = {};
+    if (sent.size) {
+      for (const domain of sent) iconCache[domain].sentAt = Date.now();
+      updates.iconCache = iconCache;
+    }
+    await api.storage.local.set({...updates, status:"connected", platform:response.platform || "TempoLens", lastSync:Date.now(), tabCount:tabs.length,
+      activeDomain:(tabs.find(t => t.selected) || {}).domain || "", sites: [...new Set(tabs.map(t => t.domain))].sort()});
+  } catch (e) {
+    await api.storage.local.set({status:"disconnected", error:String(e.message || e)});
+  }
 }
 
 let scheduled;
