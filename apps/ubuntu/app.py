@@ -51,6 +51,7 @@ def box(vertical=True, spacing=12):
 
 def button(text, action, style=None):
     b = Gtk.Button(label=text)
+    b.add_css_class("glass-action")
     if style: b.add_css_class(style)
     b.connect("clicked", lambda *_: action())
     return b
@@ -149,17 +150,43 @@ window, .root { background: #f5f5fa; color: #252638; }
 .welcome.dark button.setup-action { background: #b6a5ff; color: #211741; }
 .welcome.dark button.setup-action:hover { background: #c9bcff; }
 .root.dark { background: #11131b; color: #edf0fa; }
-.sidebar { background: #eaeaf3; padding: 20px 12px; }
-.dark .sidebar { background: #191c27; }
-.content { padding: 28px 32px; }
-.card { background: #ffffff; border: 1px solid #dedeea; border-radius: 18px; padding: 18px; }
-.dark .card { background: #1b1e2a; border-color: #303446; }
-.hero { background: #e9e3ff; border: 1px solid #d4c7ff; border-radius: 20px; padding: 22px; }
-.dark .hero { background: #28213d; border-color: #45395f;
-    background-image: linear-gradient(to bottom right, #28213d, #1b1e2a); }
-.activity-row { background: #ffffff; border: 1px solid #dedeea; border-radius: 14px; padding: 12px; }
-.dark .activity-row { background: #1b1e2a; border-color: #303446; }
-.activity-row:hover { border-color: #a995ff; }
+/* Keep the canvas opaque. Translucent surfaces blend with the app palette. */
+.root {
+    background-image: radial-gradient(ellipse at left top, alpha(#8966f5,0.25), transparent 62%),
+                      radial-gradient(ellipse at right bottom, alpha(#538ffa,0.18), transparent 58%);
+}
+.root.dark {
+    background-image: radial-gradient(ellipse at left top, alpha(#8162df,0.30), transparent 62%),
+                      radial-gradient(ellipse at right bottom, alpha(#407ac9,0.20), transparent 58%);
+}
+.sidebar, .card, .activity-row, .segments, .hero {
+    background: linear-gradient(to bottom right, alpha(white,0.92), alpha(white,0.60));
+    border: 1px solid alpha(white,0.86);
+    box-shadow: inset 0 1px alpha(white,0.52), 0 4px 14px alpha(#352465,0.07);
+}
+.dark .sidebar, .dark .card, .dark .activity-row, .dark .segments, .dark .hero {
+    background: linear-gradient(to bottom right, alpha(#303247,0.86), alpha(#202231,0.72));
+    border-color: alpha(white,0.12);
+    box-shadow: inset 0 1px alpha(white,0.06), 0 4px 14px alpha(black,0.12);
+}
+.sidebar { margin: 12px 0 12px 12px; padding: 24px 10px; border-radius: 28px; }
+.sidebar .eyebrow, .sidebar .brand { margin-left: 5px; }
+.content { padding: 26px 24px; }
+.card { border-radius: 23px; padding: 18px; }
+.hero { border-radius: 23px; padding: 22px;
+    background: linear-gradient(to bottom right, alpha(#e4dcff,0.94), alpha(#fafbff,0.84)); }
+.dark .hero { background: linear-gradient(to bottom right, alpha(#443463,0.88), alpha(#242839,0.86)); }
+.activity-row, .dark .activity-row {
+    border-radius: 16px; padding: 12px; box-shadow: none;
+    transition: border-color 220ms ease-out, background-color 220ms ease-out;
+}
+.root .activity-row:hover { border-color: #a995ff; background-color: alpha(#a995ff,0.15); }
+.content dropdown > button, .content button.glass-action, .content entry {
+    border-radius: 18px; border: 1px solid alpha(#9284bf,0.28);
+    box-shadow: inset 0 1px alpha(white,0.16);
+    transition: background-color 220ms ease-out, border-color 220ms ease-out;
+}
+.content dropdown > button:hover, .content button.glass-action:hover { border-color: #a995ff; }
 .title { font-size: 32px; font-weight: 750; }
 .brand { font-size: 19px; font-weight: 750; }
 .metric { font-size: 42px; font-weight: 700; }
@@ -175,21 +202,33 @@ window, .root { background: #f5f5fa; color: #252638; }
 button.smooth-switch { padding: 0; margin: 0; min-width: 42px; min-height: 24px;
     border: none; background: transparent; box-shadow: none; }
 button.smooth-switch:focus-visible { outline: 2px solid #a995ff; }
-.segments { background: alpha(#8f85b2, 0.12); border-radius: 12px; padding: 4px; }
-button.segment { border: none; box-shadow: none; background: transparent; border-radius: 8px;
+.segments { border-radius: 16px; padding: 4px; }
+button.segment { border: none; box-shadow: none; background: transparent; border-radius: 13px;
     padding: 7px 12px; transition: background-color 460ms ease-out, color 460ms ease-out; }
 button.segment:checked { background: alpha(#a995ff, 0.28); color: #6945b7; }
 .dark button.segment:checked { color: #eee8ff; }
-progressbar progress { transition: background-color 460ms ease-out; }
-progressbar:hover progress { background: #7955dc; }
-.nav { padding: 10px 12px; border-radius: 10px; }
-.nav { border: none; background: transparent; box-shadow: none; }
-.nav:hover { background: alpha(#a995ff, 0.13); }
-.nav:checked { background: #dcd3ff; color: #39276c; }
-.dark .nav:checked { background: #3d335c; color: #eee8ff; }
-.accent { background: #a995ff; color: #211741; font-weight: 700; }
-progressbar progress { background: #a18bf5; border-radius: 8px; min-height: 5px; }
-progressbar trough { background: alpha(#948bb8, 0.18); border-radius: 8px; min-height: 5px; }
+button.nav { padding: 10px 13px; border-radius: 24px;
+    border: 1px solid transparent; background: transparent; box-shadow: none;
+    transition: background-color 360ms ease-out, color 360ms ease-out, border-color 360ms ease-out; }
+button.nav:hover { background-color: alpha(#9776ef,0.12); }
+button.nav:checked { background-color: alpha(#8861e9,0.18); border-color: alpha(#8354dc,0.18); color: #5031a7; }
+.dark button.nav:checked { background-color: alpha(#b69aff,0.20); color: #e3d9ff; }
+button.nav:active { background-color: alpha(#9672fa,0.31); }
+.accent { background: #6646c7; color: white; font-weight: 700; }
+.dark .accent { background: #b6a5ff; color: #211741; }
+progressbar progress { background: linear-gradient(to right, #7454de, #aa91fc);
+    border-radius: 8px; min-height: 5px; }
+progressbar.sites progress { background: linear-gradient(to right, #427bd8, #7fb9ff); }
+progressbar trough { background: alpha(#948bb8,0.18); border-radius: 8px; min-height: 5px; }
+.root.contrast, .root.contrast .sidebar, .root.contrast .card, .root.contrast .hero,
+.root.contrast .segments, .root.contrast .activity-row {
+    background: @window_bg_color; color: @window_fg_color; border-color: currentColor; box-shadow: none;
+}
+.root.contrast .nav:checked, .root.contrast .segment:checked {
+    background: @accent_bg_color; color: @accent_fg_color;
+}
+.root.contrast .muted, .root.contrast .eyebrow { color: @window_fg_color; }
+.root.no-motion * { transition: none; }
 """
 
 class TempoApp(Adw.Application):
@@ -238,6 +277,8 @@ class TempoApp(Adw.Application):
         self.style = Adw.StyleManager.get_default()
         self.apply_theme()
         self.style.connect("notify::dark", self.theme_changed)
+        self.style.connect("notify::high-contrast", self.theme_changed)
+        Gtk.Settings.get_default().connect("notify::gtk-enable-animations", self.theme_changed)
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS.encode())
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -365,8 +406,23 @@ class TempoApp(Adw.Application):
             self.sidebar.append(brand)
             self.sidebar.append(label("WORKSPACE", "eyebrow"))
             first = None
-            for name in ("Today", "Weekly insights", "History", "Applications", "Browsers", "Device sync", "Settings"):
-                b = Gtk.ToggleButton(label=name)
+            sections = (
+                ("Today", "view-grid-symbolic"),
+                ("Weekly insights", "x-office-calendar-symbolic"),
+                ("History", "document-open-recent-symbolic"),
+                ("Applications", "view-app-grid-symbolic"),
+                ("Browsers", "web-browser-symbolic"),
+                ("Device sync", "emblem-synchronizing-symbolic"),
+                ("Settings", "emblem-system-symbolic"),
+            )
+            for name, icon in sections:
+                b = Gtk.ToggleButton()
+                row = box(False, 11)
+                image = Gtk.Image.new_from_icon_name(icon)
+                image.set_pixel_size(16)
+                row.append(image)
+                row.append(expand(label(name)))
+                b.set_child(row)
                 b.add_css_class("nav")
                 b.set_halign(Gtk.Align.FILL)
                 if first: b.set_group(first)
@@ -439,7 +495,6 @@ class TempoApp(Adw.Application):
         chart = self.hour_chart
         start = GLib.get_monotonic_time()
         body.set_opacity(0.72)
-        body.set_margin_top(8)
         for bar, _ in targets: bar.set_fraction(0)
         if chart is not None: chart.reveal = 0
 
@@ -448,7 +503,6 @@ class TempoApp(Adw.Application):
             t = min(1, elapsed / MOTION_US)
             amount = ease_motion(t)
             widget.set_opacity(0.72 + 0.28 * amount)
-            widget.set_margin_top(round(8 * (1 - amount)))
             if chart is not None:
                 chart.reveal = amount
                 chart.queue_draw()
@@ -485,6 +539,13 @@ class TempoApp(Adw.Application):
                 self.root.add_css_class("dark")
             else:
                 self.root.remove_css_class("dark")
+
+        for surface in (setup, getattr(self, "root", None)):
+            if surface is None: continue
+            for name, enabled in (("contrast", self.style.get_high_contrast()),
+                                  ("no-motion", not animations_enabled())):
+                if enabled: surface.add_css_class(name)
+                else: surface.remove_css_class(name)
 
     def apply_theme(self):
         schemes = {"System": Adw.ColorScheme.DEFAULT, "Light": Adw.ColorScheme.FORCE_LIGHT, "Dark": Adw.ColorScheme.FORCE_DARK}
@@ -769,10 +830,11 @@ class TempoApp(Adw.Application):
             panel.append(label(title, "heading"))
             if not rows: panel.append(label("No activity yet", "muted"))
             maximum = max((r["total"] for r in rows), default=1)
-            def make_rank(row, maximum=maximum):
+            def make_rank(row, maximum=maximum, kind=kind):
                 block = box(True, 6)
                 block.append(self.row(row, with_mode=False, time_mode=time_mode))
                 progress = Gtk.ProgressBar()
+                if kind == "site": progress.add_css_class("sites")
                 progress.set_size_request(-1, 12)
                 fraction = min(1, row["total"] / max(1, maximum))
                 progress.set_fraction(fraction)
