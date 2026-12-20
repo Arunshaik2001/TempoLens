@@ -640,6 +640,8 @@ class TempoApp(Adw.Application):
         info = box(True, 4)
         info.append(time_picker)
         info.append(label(duration(total), "metric"))
+        if time_mode != "foreground":
+            info.append(label("Sum of app times · may overlap", "muted"))
         info.append(label("Combined device time" if self.scope == "all" and len(devices) > 1 else "Daily activity", "muted"))
         hero.append(info)
         chart = Gtk.DrawingArea(hexpand=True)
@@ -699,7 +701,7 @@ class TempoApp(Adw.Application):
                 body.append(section)
         else:
             body.append(self.report_columns(buckets, time_mode))
-        body.append(label("Website time is included in browser app time. Background times can overlap.", "muted"))
+        body.append(label("Website time is included in browser app time. Background time counts open apps while the device is awake and unlocked, including idle time.", "muted"))
 
     def limited_list(self, parent, items, key, make_item):
         """Keep long lists compact and reveal the remainder on demand."""
@@ -1254,6 +1256,8 @@ class TempoApp(Adw.Application):
         panel = card()
         panel.append(time_picker)
         panel.append(label(duration(current["total"]), "metric"))
+        if time_mode != "foreground":
+            panel.append(label("Open app times can overlap. Background time includes idle time.", "muted"))
         if prior["has_data"]:
             diff = current["total"] - prior["total"]
             panel.append(label("Prior week: " + duration(prior["total"]) + " · " +

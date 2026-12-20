@@ -150,7 +150,7 @@ struct Shell: View {
                 Text(reportTime.rawValue.uppercased()).font(.system(size: 10, weight: .bold)).tracking(1)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }.foregroundStyle(Ink.accent).contentShape(Rectangle())
-        }.menuStyle(.borderlessButton).fixedSize()
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
     var weeklyReport: some View {
         let week = WeekRange(containing: weekDate)
@@ -177,6 +177,10 @@ struct Shell: View {
                 reportTimeMenu
                 Text(WeeklyDelivery.duration(current.total))
                     .font(.system(size: 38, weight: .bold, design: .rounded)).monospacedDigit()
+                if reportTime != .foreground {
+                    Text("Open app times can overlap. Background time includes idle time.")
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                }
                 if prior.hasData {
                     Text("Prior week: " + WeeklyDelivery.duration(prior.total) + " · " +
                          (current.total >= prior.total ? "+" : "−") +
@@ -257,7 +261,7 @@ struct Shell: View {
             }
             HStack(spacing: 8) {
                 Image(systemName: "info.circle").foregroundStyle(Ink.muted)
-                Text("Websites are included in browser app time. Background time can overlap.")
+                Text("Websites are included in browser app time. Background time counts open apps while the Mac is awake and unlocked, including idle time.")
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
         }
@@ -288,6 +292,10 @@ struct Shell: View {
                 Text(duration(tracker.activityTotal(day, time: reportTime)))
                     .font(.system(size: 43, weight: .semibold, design: .rounded)).tracking(-2)
                     .contentTransition(.numericText())
+                if reportTime != .foreground {
+                    Text("Sum of app times · may overlap")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
+                }
                 HStack(spacing: 7) {
                     StatusDot(color: tracker.state.paused || tracker.idle || tracker.locked ? .orange : Ink.mint)
                     Text(page == .history ? "Daily total" : tracker.state.paused ? "Tracking paused" : tracker.locked ? "Screen locked" : tracker.idle ? "Mac is idle" : tracker.reportDevice == "all" && !tracker.remoteDevices.isEmpty ? "Combined device time" : "Activity report")
