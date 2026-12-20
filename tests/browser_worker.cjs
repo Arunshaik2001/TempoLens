@@ -28,11 +28,11 @@ async function run(scheme, storage, brave=false) {
 }
 (async()=>{
   for (const [scheme, name] of [["chrome-extension","Chrome"],["chrome-extension","Brave"],
-                               ["moz-extension","Firefox"],["safari-web-extension","Safari"]]) {
+                               ["moz-extension","Firefox"]]) {
     const storage = {};
     const first = await run(scheme,storage,name==="Brave");
     assert.equal(first.data.browser,name);
-    assert.equal(first.host,name==="Safari"?"com.tempolens.mac":"com.tempolens.host");
+    assert.equal(first.host,"com.tempolens.host");
     assert.equal(first.data.profile,(await run(scheme,storage)).data.profile);
     assert.notEqual(first.data.profile,(await run(scheme,{})).data.profile);
   }

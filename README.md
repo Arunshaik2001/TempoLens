@@ -1,6 +1,6 @@
 # TempoLens
 
-TempoLens records foreground and background activity on Ubuntu GNOME and macOS. See [browser and profile setup](docs/browsers.md) for Brave, Chrome, the Firefox test package and the signed Safari build. A paired Mac can sync with the Ubuntu dashboard over a trusted local network.
+TempoLens records foreground and background activity on Ubuntu GNOME and macOS. See [browser and profile setup](docs/browsers.md) for Brave, Chrome and Firefox. A paired Mac can sync with the Ubuntu dashboard over a trusted local network.
 
 ## Start on another computer
 
@@ -33,7 +33,7 @@ Use macOS 14 or later with Xcode Command Line Tools. From the repository root ru
 open apps/macos/build/TempoLens.app
 ```
 
-Stop the old tracker first. For a local installation run `bash "apps/macos/Update TempoLens.command"`. This builds and ad hoc signs the app and backs up the previous copy when present. In TempoLens → Browsers, choose Open Chrome Web Store for Brave or Chrome. Add TempoLens and confirm the installation. Check the extension popup for the connection status. Private windows are excluded.
+Stop the old tracker first. For a local installation run `bash "apps/macos/Update TempoLens.command"`. This builds and ad hoc signs the app and backs up the previous copy when present. In TempoLens → Browsers, choose Open Chrome Web Store for Brave or Chrome, or Open Firefox Add-ons for Firefox. Add TempoLens and confirm the installation. Check the extension popup for the connection status. Private windows are excluded.
 
 ### Sync and reports
 

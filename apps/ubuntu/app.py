@@ -1034,7 +1034,7 @@ class TempoApp(Adw.Application):
 
     def browsers(self, body):
         body.append(label("Connect each browser profile to track website domains.", "muted"))
-        body.append(label("Open the store, choose Add to Brave or Add to Chrome, then confirm the installation.", "muted"))
+        body.append(label("Install TempoLens from the browser’s store, then check the connection in the extension popup.", "muted"))
         config = HERE / "store-extension-id.txt"
         if not config.exists():
             config = HERE.parents[1] / "shared/store-extension-id.txt"
@@ -1049,18 +1049,21 @@ class TempoApp(Adw.Application):
             if count > 1: return f"Connected · {count} profiles"
             return "Connected" if count else "Not connected"
 
-        def launch(browser, status):
+        def launch(browser, status, target, store):
             try:
-                if browser.launch_uris([url], None):
+                if browser.launch_uris([target], None):
                     return
             except GLib.Error:
                 pass
-            status.set_text("Could not open the Chrome Web Store. Check your browser installation.")
+            status.set_text(f"Could not open {store}. Check your browser installation.")
 
         for name, desktop_ids in (
             ("Brave", ("brave-browser.desktop", "brave_brave.desktop", "com.brave.Browser.desktop")),
             ("Chrome", ("google-chrome.desktop", "google-chrome-stable.desktop", "com.google.Chrome.desktop")),
+            ("Firefox", ("firefox.desktop", "firefox_firefox.desktop", "org.mozilla.firefox.desktop", "firefox-esr.desktop")),
         ):
+            store = "Firefox Add-ons" if name == "Firefox" else "Chrome Web Store"
+            target = "https://addons.mozilla.org/firefox/addon/tempolens/" if name == "Firefox" else url
             browser = None
             for desktop_id in desktop_ids:
                 try:
@@ -1073,20 +1076,12 @@ class TempoApp(Adw.Application):
             line.append(label(name, "heading"))
             status = label(connection(name), "muted")
             line.append(status)
-            if browser and url:
-                line.append(button("Open Chrome Web Store", lambda app=browser, text=status: launch(app, text), "suggested-action"))
-            elif url:
-                line.append(Gtk.LinkButton.new_with_label(url, "Open Chrome Web Store in default browser"))
+            if browser and target:
+                line.append(button(f"Open {store}", lambda app=browser, text=status, link=target, title=store:
+                                   launch(app, text, link, title), "suggested-action"))
+            elif target:
+                line.append(Gtk.LinkButton.new_with_label(target, f"Open {store} in default browser"))
             body.append(line)
-
-        firefox = card()
-        firefox.append(label("Firefox", "heading"))
-        firefox.append(label(connection("Firefox"), "muted"))
-        firefox.append(label("In Firefox, open about:debugging → This Firefox → Load Temporary Add-on and select TempoLens-firefox.zip. Repeat after restarting Firefox.", "muted"))
-        archive = HERE / "TempoLens-firefox.zip"
-        if archive.exists():
-            firefox.append(button("Show Firefox package", lambda: Gio.AppInfo.launch_default_for_uri(HERE.as_uri(), None)))
-        body.append(firefox)
 
     def save_ui(self):
         private_write(ROOT / "ui.json", self.settings)

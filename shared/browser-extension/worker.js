@@ -1,7 +1,6 @@
 const api = globalThis.browser ?? globalThis.chrome;
 const scheme = new URL(api.runtime.getURL("/")).protocol;
-const fixedBrowser = scheme === "moz-extension:" ? "Firefox" :
-  scheme === "safari-web-extension:" ? "Safari" : null;
+const fixedBrowser = scheme === "moz-extension:" ? "Firefox" : null;
 const HOST = "com.tempolens.host";
 let pending = false;
 let running = null;
@@ -123,7 +122,7 @@ async function sendSnapshot() {
       .map(t => ({url:t.url, favIconUrl:t.favIconUrl, id:String(t.id), domain:domainOf(t.url), selected:!!t.active && !!w.focused})));
     const tabs = sourceTabs.map(({id, domain, selected}) => ({id, domain, selected}));
     const {iconCache, sent} = await collectIcons(sourceTabs, tabs);
-    const response = await api.runtime.sendNativeMessage(browser === "Safari" ? "com.tempolens.mac" : HOST, {type:"snapshot", browser, profile, paused, tabs});
+    const response = await api.runtime.sendNativeMessage(HOST, {type:"snapshot", browser, profile, paused, tabs});
     if (!response || !response.ok) throw new Error(response?.error || "Local app connection failed");
     const updates = {};
     if (sent.size) {

@@ -14,15 +14,4 @@ Use the Chrome Web Store link in Browsers. Multiple profiles require the 0.2.0 u
 
 ## Firefox
 
-The desktop installers include a test ZIP. On Firefox 140 or later, open about:debugging, choose This Firefox, then Load Temporary Add-on and select TempoLens-firefox.zip from the package shown in Browsers. Repeat after restarting Firefox. For permanent installation submit the ZIP for Mozilla signing. The native host is registered for tempolens@tempolens.local. Sandboxed Linux packages require a working native messaging portal. If the browser does not expose one, use a native Firefox installation. To rebuild:
-
-    python3 shared/package_browser.py firefox build/TempoLens-firefox.zip
-
-## Safari on macOS
-
-Safari uses a bundled Web Extension and a shared app-group inbox. The ordinary ad hoc build does not enable Safari. Use a signing identity and provisioning profiles for com.tempolens.mac and com.tempolens.mac.Safari with the same macOS app group. Set SAFARI_IDENTITY, SAFARI_GROUP, SAFARI_APP_PROFILE and SAFARI_EXTENSION_PROFILE in the build environment. Run from the repository root:
-
-    zsh apps/macos/scripts/build.sh
-    zsh apps/macos/scripts/safari.sh apps/macos/build/TempoLens.app
-
-Install the signed build, launch it and use Browsers → Open Safari Extensions to enable TempoLens in each Safari profile. Grant website access for the sites to track. Safari can only report tabs whose URLs it exposes to the extension. Private tabs are filtered. Verify the signed build in Safari before distribution. Ubuntu can display Safari activity synced from a Mac.
+In Browsers, select **Open Firefox Add-ons** and install [TempoLens](https://addons.mozilla.org/firefox/addon/tempolens/) in each Firefox profile. Open the popup and check the connection. The desktop app registers the native host for `tempolens@tempolens.local`. Sandboxed Linux builds require a working native messaging portal.

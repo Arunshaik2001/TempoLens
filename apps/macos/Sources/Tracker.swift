@@ -157,12 +157,6 @@ final class Tracker: ObservableObject {
         if let data = try? Data(contentsOf: root.appendingPathComponent("history.json")),
            let saved = try? JSONDecoder().decode(SavedState.self, from: data) { state = saved }
         inboxes = [root.appendingPathComponent("Inbox")]
-        if let group = Bundle.main.object(forInfoDictionaryKey: "TempoLensGroup") as? String,
-           let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
-            let safari = container.appendingPathComponent("SafariInbox", isDirectory: true)
-            try? FileManager.default.createDirectory(at: safari, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            inboxes.append(safari)
-        }
         installObservers()
         installHosts()
         _ = try? prepareExtensionFolder()
@@ -394,7 +388,7 @@ final class Tracker: ObservableObject {
         for file in files where file.pathExtension == "json" {
             if let data = try? Data(contentsOf: file),
                let report = try? JSONDecoder().decode(BrowserReport.self, from: data),
-               ["Brave", "Chrome", "Firefox", "Safari"].contains(report.browser), report.type == "snapshot" {
+               ["Brave", "Chrome", "Firefox"].contains(report.browser), report.type == "snapshot" {
                 let received = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
                 for tab in report.tabs {
                     if let icon = tab.icon { IconStore.shared.store(icon, domain: tab.domain) }
@@ -428,7 +422,7 @@ final class Tracker: ObservableObject {
         let name = front?.localizedName ?? "Unknown"
         if currentApp != name { currentApp = name }
         let running = workspace.runningApplications
-        let browserIDs = ["com.brave.Browser": "Brave", "com.google.Chrome": "Chrome", "org.mozilla.firefox": "Firefox", "com.apple.Safari": "Safari"]
+        let browserIDs = ["com.brave.Browser": "Brave", "com.google.Chrome": "Chrome", "org.mozilla.firefox": "Firefox"]
         let observations: [TrackedApp] = running.compactMap { app in
             guard let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier,
                   app.activationPolicy != .prohibited else { return nil }

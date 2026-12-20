@@ -1,7 +1,6 @@
 const api = globalThis.browser ?? globalThis.chrome;
 const scheme = new URL(api.runtime.getURL("/")).protocol;
-const fixedBrowser = scheme === "moz-extension:" ? "Firefox" :
-  scheme === "safari-web-extension:" ? "Safari" : null;
+const fixedBrowser = scheme === "moz-extension:" ? "Firefox" : null;
 const el = id => document.getElementById(id);
 // The popup can take window focus. Its owning tab is still current, even
 // when the tracker correctly has no foreground window.

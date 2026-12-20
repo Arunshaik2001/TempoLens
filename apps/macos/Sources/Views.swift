@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import SafariServices
 import ServiceManagement
 
 enum SectionPage: String, CaseIterable, Identifiable {
@@ -458,13 +457,9 @@ struct Shell: View {
         }
     }
     @State private var storeError: String?
-    private func openStore(_ browser: URL) {
+    private func openStore(_ browser: URL, firefox: Bool) {
         tracker.installHosts()
-        guard let file = Bundle.main.url(forResource: "store-extension-id", withExtension: "txt"),
-              let raw = try? String(contentsOf: file, encoding: .utf8),
-              case let id = raw.trimmingCharacters(in: .whitespacesAndNewlines),
-              id.range(of: "^[a-p]{32}$", options: .regularExpression) != nil,
-              let url = URL(string: "https://chromewebstore.google.com/detail/tempolens/" + id) else {
+        guard let url = firefox ? URL(string: "https://addons.mozilla.org/firefox/addon/tempolens/") : chromeStoreURL() else {
             storeError = "The store link is unavailable. Please update TempoLens."
             return
         }
@@ -472,11 +467,18 @@ struct Shell: View {
             if let error { DispatchQueue.main.async { storeError = error.localizedDescription } }
         }
     }
+    private func chromeStoreURL() -> URL? {
+        guard let file = Bundle.main.url(forResource: "store-extension-id", withExtension: "txt"),
+              let raw = try? String(contentsOf: file, encoding: .utf8),
+              case let id = raw.trimmingCharacters(in: .whitespacesAndNewlines),
+              id.range(of: "^[a-p]{32}$", options: .regularExpression) != nil else { return nil }
+        return URL(string: "https://chromewebstore.google.com/detail/tempolens/" + id)
+    }
     var browserPage: some View {
         VStack(alignment: .leading, spacing: 18) {
             heading("Browsers", "Connect the extension to collect website activity.")
-            ForEach(["Brave", "Chrome"], id: \.self) { name in
-                let id = name == "Brave" ? "com.brave.Browser" : "com.google.Chrome"
+            ForEach(["Brave", "Chrome", "Firefox"], id: \.self) { name in
+                let id = name == "Firefox" ? "org.mozilla.firefox" : name == "Brave" ? "com.brave.Browser" : "com.google.Chrome"
                 let browser = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
@@ -487,45 +489,14 @@ struct Shell: View {
                         Text(browser != nil ? tracker.browserStatus(name) : "Not installed")
                             .font(.system(size: 12)).foregroundStyle(Ink.muted)
                     }
-                    Button("Open Chrome Web Store") {
-                        if let browser { openStore(browser) }
+                    Button(name == "Firefox" ? "Open Firefox Add-ons" : "Open Chrome Web Store") {
+                        if let browser { openStore(browser, firefox: name == "Firefox") }
                     }.buttonStyle(.borderedProminent).disabled(browser == nil)
                 }.padding(20).panel()
             }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Firefox").font(.headline)
-                    Spacer()
-                    Text(tracker.browserStatus("Firefox"))
-                }
-                Text("In Firefox, open about:debugging → This Firefox → Load Temporary Add-on. Select TempoLens-firefox.zip after each restart.")
-                    .foregroundStyle(Ink.muted)
-                Button("Show Firefox package") {
-                    tracker.installHosts()
-                    if let url = Bundle.main.url(forResource: "TempoLens-firefox", withExtension: "zip") {
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
-                    }
-                }
-            }.padding(20).panel()
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Safari").font(.headline)
-                    Spacer()
-                    Text(tracker.browserStatus("Safari"))
-                }
-                if Bundle.main.object(forInfoDictionaryKey: "TempoLensGroup") != nil {
-                    Button("Open Safari Extensions") {
-                        SFSafariApplication.showPreferencesForExtension(withIdentifier: "com.tempolens.mac.Safari") { error in
-                            if let error { DispatchQueue.main.async { storeError = error.localizedDescription } }
-                        }
-                    }
-                } else {
-                    Text("Safari requires a TempoLens build signed with the Safari extension.").foregroundStyle(Ink.muted)
-                }
-            }.padding(20).panel()
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow(title: "Setup")
-                Text("For each Brave or Chrome profile, open the store and choose Add to Brave or Add to Chrome. Confirm the installation and check the TempoLens popup for a connection.")
+                Text("Install TempoLens in each browser profile you want to track, then check the connection in the extension popup.")
                     .font(.system(size: 13)).foregroundStyle(Ink.muted)
                 Text(tracker.setupMessage).font(.system(size: 11)).foregroundStyle(Ink.muted)
             }.padding(18).panel()

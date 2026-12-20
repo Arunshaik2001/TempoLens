@@ -64,13 +64,13 @@ class BrowserActivity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             build("firefox", root / "firefox.zip")
-            build("safari", root / "safari")
+            with self.assertRaises(ValueError):
+                build("safari", root / "safari")
             register_firefox(root, root / "native-host.py")
             host = json.loads((root / ".mozilla/native-messaging-hosts/com.tempolens.host.json").read_text())
             with zipfile.ZipFile(root / "firefox.zip") as archive:
                 addon = json.loads(archive.read("manifest.json"))
             self.assertEqual(host["allowed_extensions"], [addon["browser_specific_settings"]["gecko"]["id"]])
-            for manifest in [addon, json.loads((root / "safari/manifest.json").read_text())]:
-                self.assertNotIn("key", manifest)
-                self.assertIn("nativeMessaging", manifest["permissions"])
-                self.assertEqual(manifest["background"]["scripts"], ["worker.js"])
+            self.assertNotIn("key", addon)
+            self.assertIn("nativeMessaging", addon["permissions"])
+            self.assertEqual(addon["background"]["scripts"], ["worker.js"])
