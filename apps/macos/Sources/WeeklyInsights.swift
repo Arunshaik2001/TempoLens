@@ -38,7 +38,7 @@ extension Tracker {
                 content.title = "TempoLens weekly insights"
                 let apps = summary.apps.prefix(3).map { $0.name + " " + WeeklyDelivery.duration($0.seconds) }.joined(separator: ", ")
                 let sites = summary.sites.prefix(3).map { $0.name + " " + WeeklyDelivery.duration($0.seconds) }.joined(separator: ", ")
-                content.body = "\(WeeklyDelivery.duration(summary.total)) foreground · Apps: \(apps.isEmpty ? "None" : apps) · Sites: \(sites.isEmpty ? "None" : sites)"
+                content.body = "\(summary.estimated ? "About " : "")\(WeeklyDelivery.duration(summary.total)) foreground · Apps: \(apps.isEmpty ? "None" : apps) · Sites: \(sites.isEmpty ? "None" : sites)"
                 content.userInfo = ["week": week.key]
                 let request = UNNotificationRequest(identifier: "weekly-" + week.key, content: content, trigger: nil)
                 // Reserve the week before submitting to prevent overlapping checks.

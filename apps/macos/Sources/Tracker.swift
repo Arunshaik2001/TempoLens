@@ -17,6 +17,12 @@ enum TrackingMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+struct ActivitySpan: Codable, Equatable {
+    var start: Double
+    var end: Double
+    var foreground: Bool
+}
+
 struct Bucket: Codable, Equatable {
     var day: String
     var hour: Int
@@ -26,6 +32,7 @@ struct Bucket: Codable, Equatable {
     var system: Bool
     var foreground: Double = 0
     var background: Double = 0
+    var spans: [ActivitySpan]? = nil
 }
 struct InstalledApp: Codable, Identifiable, Equatable {
     var id: String
@@ -432,6 +439,16 @@ final class Tracker: ObservableObject {
                     let key = "\(dayKey)|\(hour)|\(kind)|\(id)"
                     var bucket = buckets[key] ?? Bucket(day: dayKey, hour: hour, kind: kind, id: id, name: name, system: system)
                     if foreground { bucket.foreground += seconds } else { bucket.background += seconds }
+                    if kind == "app" || kind == "site" {
+                        let span = ActivitySpan(start: cursor.timeIntervalSince1970, end: end.timeIntervalSince1970, foreground: foreground)
+                        var spans = bucket.spans ?? []
+                        if let previous = spans.last, previous.foreground == foreground, abs(previous.end - span.start) < 0.001 {
+                            spans[spans.count - 1].end = span.end
+                        } else {
+                            spans.append(span)
+                        }
+                        bucket.spans = spans
+                    }
                     buckets[key] = bucket
                     changed = true
                 }
@@ -541,15 +558,15 @@ final class Tracker: ObservableObject {
         return result.values.sorted { $0.total == $1.total ? $0.name < $1.name : $0.total > $1.total }
     }
     func activityTotal(_ day: String, time: ReportTime) -> Double {
-        reportBuckets.filter { $0.day == day && $0.kind == "app" && !(state.systemOverrides[$0.id] ?? $0.system) }
-            .reduce(0) { $0 + time.seconds($1.foreground, $1.background) }
+        activityCoverage(day, time: time).seconds
+    }
+    func activityCoverage(_ day: String, time: ReportTime) -> CoverageTotal {
+        ReportCoverage.total(reportBuckets.filter { $0.day == day }, time: time, overrides: state.systemOverrides)
     }
     func hourly(_ day: String, time: ReportTime) -> [Double] {
-        var hours = Array(repeating: 0.0, count: 24)
-        for b in reportBuckets where b.day == day && b.kind == "app" && !(state.systemOverrides[b.id] ?? b.system) {
-            hours[b.hour] += time.seconds(b.foreground, b.background)
-        }
-        return hours
+        let buckets = reportBuckets.filter { $0.day == day }
+        let groups = Dictionary(grouping: buckets, by: \.hour)
+        return (0..<24).map { ReportCoverage.total(groups[$0] ?? [], time: time, overrides: state.systemOverrides).seconds }
     }
     func clearHistory() { update { $0.buckets = [:] } }
 }

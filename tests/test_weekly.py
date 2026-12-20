@@ -7,7 +7,7 @@ import weekly
 
 class WeeklyTests(unittest.TestCase):
     def test_totals_do_not_include_sites_or_background(self):
-        base = dict(day="2026-12-14", id="browser", name="Browser", system=False, foreground=120, background=900)
+        base = dict(day="2026-12-14", hour=0, id="browser", name="Browser", system=False, foreground=120, background=900)
         rows = [dict(base, kind="app"), dict(base, kind="site", id="example.com"),
                 dict(base, kind="app", id="system", system=True),
                 dict(base, kind="site", id="https://example.com/private"),

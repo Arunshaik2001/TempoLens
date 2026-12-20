@@ -633,15 +633,18 @@ class TempoApp(Adw.Application):
         time_mode, time_picker = self.report_time_control()
         apps = [b for b in buckets if b["kind"] == "app" and
                 not self.tracker.state["systemOverrides"].get(b["id"], b["system"])]
-        total = sum(weekly.time_seconds(b, time_mode) for b in apps)
-        hours = [sum(weekly.time_seconds(b, time_mode) for b in apps if b["hour"] == h) for h in range(24)]
+        overrides = self.tracker.state["systemOverrides"]
+        total, estimated = weekly.coverage(apps, time_mode, overrides)
+        hours = [weekly.coverage((b for b in apps if b["hour"] == h), time_mode, overrides)[0] for h in range(24)]
         hero = box(False, 24)
         hero.add_css_class("hero")
         info = box(True, 4)
         info.append(time_picker)
         info.append(label(duration(total), "metric"))
-        if time_mode != "foreground":
-            info.append(label("Sum of app times · may overlap", "muted"))
+        if estimated:
+            info.append(label("Estimated from older history", "muted"))
+        else:
+            info.append(label("Overlapping time counted once", "muted"))
         info.append(label("Combined device time" if self.scope == "all" and len(devices) > 1 else "Daily activity", "muted"))
         hero.append(info)
         chart = Gtk.DrawingArea(hexpand=True)
@@ -1225,7 +1228,7 @@ class TempoApp(Adw.Application):
         notification = Gio.Notification.new("TempoLens weekly insights")
         apps = ", ".join(x[0] + " " + duration(x[1]) for x in data["apps"][:3]) or "None"
         sites = ", ".join(x[0] + " " + duration(x[1]) for x in data["sites"][:3]) or "None"
-        notification.set_body(f'{duration(data["total"])} foreground · Apps: {apps} · Sites: {sites}')
+        notification.set_body(f'{"About " if data["estimated"] else ""}{duration(data["total"])} foreground · Apps: {apps} · Sites: {sites}')
         notification.set_default_action_and_target_value("app.weekly-report", GLib.Variant("s", start.isoformat()))
         self.settings["weeklyLast"] = start.isoformat()
         self.save_ui()
@@ -1256,9 +1259,11 @@ class TempoApp(Adw.Application):
         panel = card()
         panel.append(time_picker)
         panel.append(label(duration(current["total"]), "metric"))
+        panel.append(label("Estimated from older history" if current["estimated"] else "Overlapping time counted once", "muted"))
         if time_mode != "foreground":
-            panel.append(label("Open app times can overlap. Background time includes idle time.", "muted"))
+            panel.append(label("Background time includes idle time.", "muted"))
         if prior["has_data"]:
+            if prior["estimated"]: panel.append(label("Prior week includes estimated history.", "muted"))
             diff = current["total"] - prior["total"]
             panel.append(label("Prior week: " + duration(prior["total"]) + " · " +
                                ("+" if diff >= 0 else "−") + duration(abs(diff)), "muted"))
@@ -1283,7 +1288,7 @@ class TempoApp(Adw.Application):
             self.limited_list(panel, entries, "weekly:" + key, make_week_rank)
             if not entries: panel.append(label("No activity recorded.", "muted"))
             body.append(panel)
-        body.append(label("Website time is included in browser time. Device times are summed. Background time can overlap across apps and tabs. Visit counts are unavailable. Offline devices may have incomplete data.", "muted"))
+        body.append(label("Website time is included in browser time. Totals count overlapping device and app time once where intervals are available. Rankings show individual times and can overlap. Visit counts are unavailable. Offline devices may have incomplete data.", "muted"))
 
     def settings_page(self, body):
         panel = card()
