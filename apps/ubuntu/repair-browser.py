@@ -11,8 +11,7 @@ data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
 config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 root = data / "tempolens"
 host = root / "app/native-host.py"
-extension = root / "app/browser-extension"
-if not host.is_file() or not (extension / "manifest.json").is_file():
+if not host.is_file():
     raise SystemExit("TempoLens is missing. Extract the latest archive and run ./install.sh first.")
 host.chmod(0o755)
 manifest = {"name": "com.tempolens.host", "description": "TempoLens local activity bridge",
@@ -37,6 +36,6 @@ if (snap / "current").is_dir():
     print("Registered Snap Brave:", folder)
 heartbeat = root / "heartbeat"
 print("Tracker heartbeat:", "recent" if heartbeat.exists() and time.time() - heartbeat.stat().st_mtime < 20 else "not recent")
-print("Load unpacked from:", extension)
+print("Install TempoLens from the Chrome Web Store via Browsers in TempoLens.")
 print("Brave on Snap:", bool(shutil.which("snap") and Path("/snap/brave").exists()))
 print("Open TempoLens, then reload its extension in the browser.")
