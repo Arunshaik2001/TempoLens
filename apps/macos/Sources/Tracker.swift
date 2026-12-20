@@ -58,11 +58,19 @@ struct ActivityRow: Identifiable {
     var total: Double { summed }
 }
 
-private struct TrackedApp {
+struct TrackedApp {
     let id: String
     let name: String
     let system: Bool
     let foreground: Bool
+}
+
+// Several running processes can share a bundle ID. Store one observation per
+// app so a single interval is charged at most once, even with helper instances.
+func uniqueTrackedApps(_ observations: [TrackedApp]) -> [TrackedApp] {
+    Dictionary(grouping: observations, by: \.id).values.compactMap { instances in
+        instances.first(where: \.foreground) ?? instances.first
+    }
 }
 
 private struct TrackedSite {
@@ -364,7 +372,7 @@ final class Tracker: ObservableObject {
         if currentApp != name { currentApp = name }
         let running = workspace.runningApplications
         let browserIDs = ["com.brave.Browser": "Brave", "com.google.Chrome": "Chrome"]
-        apps = running.compactMap { app in
+        let observations: [TrackedApp] = running.compactMap { app in
             guard let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier,
                   app.activationPolicy != .prohibited else { return nil }
             let browser = browserIDs[id] != nil || ["com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac", "company.thebrowser.Browser"].contains(id)
@@ -372,6 +380,7 @@ final class Tracker: ObservableObject {
             return TrackedApp(id: id, name: app.localizedName ?? id, system: system,
                               foreground: app.processIdentifier == front?.processIdentifier)
         }
+        apps = uniqueTrackedApps(observations)
         let ids = Set(running.compactMap { $0.bundleIdentifier })
         let frontBrowser = front?.bundleIdentifier.flatMap { browserIDs[$0] }
         var result: [String: TrackedSite] = [:]
@@ -471,7 +480,7 @@ final class Tracker: ObservableObject {
             syncNow()
         }
     }
-    func rows(for day: String?, includeHidden: Bool = false, includeRemote: Bool = false) -> [ActivityRow] {
+    func rows(for day: String?, includeHidden: Bool = false, includeRemote: Bool = false, reportTime: ReportTime? = nil) -> [ActivityRow] {
         let all = includeRemote && reportDevice == "all" && !remoteDevices.isEmpty
         var sources: [(String, String, [Bucket])] = []
         if !includeRemote || reportDevice == "local" || reportDevice == "all" {
@@ -526,18 +535,19 @@ final class Tracker: ObservableObject {
                 if result[group]?.keys.contains(key) == false { result[group]?.keys.append(key) }
                 result[group]?.foreground += b.foreground
                 result[group]?.background += b.background
-                result[group]?.summed += timing.seconds(b.foreground, b.background)
+                result[group]?.summed += reportTime?.seconds(b.foreground, b.background) ?? timing.seconds(b.foreground, b.background)
             }
         }
         return result.values.sorted { $0.total == $1.total ? $0.name < $1.name : $0.total > $1.total }
     }
-    func foregroundTotal(_ day: String) -> Double {
-        reportBuckets.filter { $0.day == day && $0.kind == "app" && !(state.systemOverrides[$0.id] ?? $0.system) }.reduce(0) { $0 + $1.foreground }
+    func activityTotal(_ day: String, time: ReportTime) -> Double {
+        reportBuckets.filter { $0.day == day && $0.kind == "app" && !(state.systemOverrides[$0.id] ?? $0.system) }
+            .reduce(0) { $0 + time.seconds($1.foreground, $1.background) }
     }
-    func hourly(_ day: String) -> [Double] {
+    func hourly(_ day: String, time: ReportTime) -> [Double] {
         var hours = Array(repeating: 0.0, count: 24)
         for b in reportBuckets where b.day == day && b.kind == "app" && !(state.systemOverrides[b.id] ?? b.system) {
-            hours[b.hour] += b.foreground
+            hours[b.hour] += time.seconds(b.foreground, b.background)
         }
         return hours
     }

@@ -1,4 +1,5 @@
 """Group report rows without rewriting the source activity."""
+from weekly import time_seconds
 ALIASES = {
     "brave browser": "brave", "brave web browser": "brave",
     "google chrome": "chrome", "firefox web browser": "firefox",
@@ -10,7 +11,7 @@ def identity(b):
     name = " ".join(b["name"].casefold().split())
     return ALIASES.get(name, name)
 
-def aggregate_rows(buckets, kind, state, merged, visible):
+def aggregate_rows(buckets, kind, state, merged, visible, time_mode=None):
     rows = {}
     for b in buckets:
         if b["kind"] != kind: continue
@@ -30,7 +31,8 @@ def aggregate_rows(buckets, kind, state, merged, visible):
         f, bg = b["foreground"], b["background"]
         row["foreground"] += f
         row["background"] += bg
-        row["total"] += {"Background only": bg, "Both": f+bg, "Excluded": 0}.get(mode, f)
+        row["total"] += (time_seconds(b, time_mode) if time_mode is not None else
+                         {"Background only": bg, "Both": f+bg, "Excluded": 0}.get(mode, f))
     grouped = {}
     for r in rows.values():
         groups = grouped.setdefault(identity(r), [])

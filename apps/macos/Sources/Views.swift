@@ -20,7 +20,7 @@ struct Shell: View {
     @EnvironmentObject var tracker: Tracker
     @State private var page: SectionPage = .today
     @State private var date = Date()
-    @State private var weekDate = Date().addingTimeInterval(-7 * 86400)
+    @State private var weekDate = Date()
     @AppStorage("weeklyEnabled") private var weeklyEnabled = false
     @AppStorage("appearance") private var appearance = "System"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -79,8 +79,9 @@ struct Shell: View {
             Eyebrow(title: "Workspace").padding(.horizontal, 20).padding(.bottom, 10)
             ForEach(SectionPage.allCases) { item in
                 Button {
-                    withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) { page = item }
                     if item == .today { date = Date() }
+                    if item == .weekly { weekDate = Date() }
+                    withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) { page = item }
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: item.icon).font(.system(size: 15, weight: .medium)).frame(width: 20)
@@ -118,12 +119,45 @@ struct Shell: View {
             Text(subtitle).font(.system(size: 14)).foregroundStyle(Ink.muted)
         }
     }
+    @AppStorage("reportTimeToday") private var todayTime = ReportTime.foreground
+    @AppStorage("reportTimeWeekly") private var weeklyTime = ReportTime.foreground
+    @AppStorage("reportTimeHistory") private var historyTime = ReportTime.foreground
+    private var reportTime: ReportTime {
+        switch page {
+        case .weekly: return weeklyTime
+        case .history: return historyTime
+        default: return todayTime
+        }
+    }
+    private var reportTimeMenu: some View {
+        Menu {
+            ForEach(ReportTime.allCases) { option in
+                Button {
+                    withAnimation(TempoMotion.selection(reduceMotion: reduceMotion)) {
+                        switch page {
+                        case .weekly: weeklyTime = option
+                        case .history: historyTime = option
+                        default: todayTime = option
+                        }
+                    }
+                } label: {
+                    if option == reportTime { Label(option.rawValue, systemImage: "checkmark") }
+                    else { Text(option.rawValue) }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(reportTime.rawValue.uppercased()).font(.system(size: 10, weight: .bold)).tracking(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }.foregroundStyle(Ink.accent).contentShape(Rectangle())
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+    }
     var weeklyReport: some View {
         let week = WeekRange(containing: weekDate)
-        let current = WeekSummary.aggregate(tracker.reportBuckets, week: week, overrides: tracker.state.systemOverrides)
-        let prior = WeekSummary.aggregate(tracker.reportBuckets, week: week.previous, overrides: tracker.state.systemOverrides)
+        let current = WeekSummary.aggregate(tracker.reportBuckets, week: week, overrides: tracker.state.systemOverrides, time: reportTime)
+        let prior = WeekSummary.aggregate(tracker.reportBuckets, week: week.previous, overrides: tracker.state.systemOverrides, time: reportTime)
         return VStack(alignment: .leading, spacing: 20) {
-            heading("Weekly insights", "Foreground activity by week.")
+            heading("Weekly insights", "Activity by week.")
             HStack {
                 Button("Previous") { weekDate = week.previous.start }
                 Text(week.title).font(.headline)
@@ -140,10 +174,13 @@ struct Shell: View {
                 }.pickerStyle(.menu).frame(maxWidth: 280)
             }
             VStack(alignment: .leading, spacing: 8) {
-                Label("Foreground time", systemImage: "clock")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.accent)
+                reportTimeMenu
                 Text(WeeklyDelivery.duration(current.total))
                     .font(.system(size: 38, weight: .bold, design: .rounded)).monospacedDigit()
+                if reportTime != .foreground {
+                    Text("Open app times can overlap. Background time includes idle time.")
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                }
                 if prior.hasData {
                     Text("Prior week: " + WeeklyDelivery.duration(prior.total) + " · " +
                          (current.total >= prior.total ? "+" : "−") +
@@ -151,7 +188,7 @@ struct Shell: View {
                 } else { Text("No prior week data available.") }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
             rankingPair(weeklyRows(current.apps, kind: "app"), weeklyRows(current.sites, kind: "site"))
-            Text("Website time is included in browser time. Totals sum devices in the selected scope. Background time is excluded. Visit counts are unavailable in hourly history. Offline devices may have incomplete data.")
+            Text("Website time is included in browser time. Totals sum devices in the selected scope. Background time can overlap across apps and tabs. Visit counts are unavailable in hourly history. Offline devices may have incomplete data.")
                 .font(.system(size: 13)).foregroundStyle(Ink.muted)
         }
     }
@@ -188,7 +225,7 @@ struct Shell: View {
     }
     var report: some View {
         let selected = tracker.day(page == .today ? Date() : date)
-        let rows = tracker.rows(for: selected, includeRemote: true)
+        let rows = tracker.rows(for: selected, includeRemote: true, reportTime: reportTime)
         let apps = rows.filter { $0.kind == "app" && $0.total > 0 }
         let sites = rows.filter { $0.kind == "site" && $0.total > 0 }
         return VStack(alignment: .leading, spacing: 22) {
@@ -224,7 +261,7 @@ struct Shell: View {
             }
             HStack(spacing: 8) {
                 Image(systemName: "info.circle").foregroundStyle(Ink.muted)
-                Text("Websites are included in browser app time. Background time can overlap.")
+                Text("Websites are included in browser app time. Background time counts open apps while the Mac is awake and unlocked, including idle time.")
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
             }
         }
@@ -251,17 +288,21 @@ struct Shell: View {
     func hero(_ day: String) -> some View {
         HStack(alignment: .center, spacing: 24) {
             VStack(alignment: .leading, spacing: 9) {
-                Eyebrow(title: "Foreground time")
-                Text(duration(tracker.foregroundTotal(day)))
+                reportTimeMenu
+                Text(duration(tracker.activityTotal(day, time: reportTime)))
                     .font(.system(size: 43, weight: .semibold, design: .rounded)).tracking(-2)
                     .contentTransition(.numericText())
+                if reportTime != .foreground {
+                    Text("Sum of app times · may overlap")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
+                }
                 HStack(spacing: 7) {
                     StatusDot(color: tracker.state.paused || tracker.idle || tracker.locked ? .orange : Ink.mint)
                     Text(page == .history ? "Daily total" : tracker.state.paused ? "Tracking paused" : tracker.locked ? "Screen locked" : tracker.idle ? "Mac is idle" : tracker.reportDevice == "all" && !tracker.remoteDevices.isEmpty ? "Combined device time" : "Activity report")
                         .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
                 }
             }.frame(minWidth: 185, alignment: .leading)
-            HourChart(hours: tracker.hourly(day)).frame(maxWidth: .infinity)
+            HourChart(hours: tracker.hourly(day, time: reportTime)).frame(maxWidth: .infinity)
         }.padding(24).frame(maxWidth: .infinity, minHeight: 175, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: 20).fill(LinearGradient(colors: [
@@ -303,9 +344,6 @@ struct Shell: View {
                             ItemIcon(row: row)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                                if row.mode != .foreground {
-                                    Text(row.mode.rawValue).font(.system(size: 10)).foregroundStyle(Ink.muted)
-                                }
                             }
                             Spacer(minLength: 4)
                             Text(duration(row.total)).font(.system(size: 12, weight: .semibold, design: .rounded))
