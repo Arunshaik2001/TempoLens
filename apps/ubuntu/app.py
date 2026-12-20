@@ -646,6 +646,7 @@ class TempoApp(Adw.Application):
         if not pos: return
         left, top = pos[-2:]
         self.tip_owner = owner
+        self.tip.set_ellipsize(Pango.EllipsizeMode.NONE if "\n" in text else Pango.EllipsizeMode.END)
         if self.tip.get_text() != text or not self.tip.get_visible():
             self.tip.set_text(text)
             self.tip.set_visible(True)
@@ -1205,7 +1206,7 @@ class TempoApp(Adw.Application):
             if mode == "Mixed":
                 status = label("Mixed ⓘ", "muted")
                 details = mode_breakdown(row, self.server.peers)
-                status.set_tooltip_text(details)
+                self.bind_bar(status, lambda badge, _: self.show_tip(badge, badge.get_width() / 2, 0, details))
                 status.update_property([Gtk.AccessibleProperty.DESCRIPTION], [details])
                 actions.append(status)
                 picker = Gtk.MenuButton(label="Set mode")
