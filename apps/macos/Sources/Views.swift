@@ -448,22 +448,18 @@ struct Shell: View {
             }
         }
     }
-    func openExtensions(_ name: String) {
-        let id = name == "Brave" ? "com.brave.Browser" : "com.google.Chrome"
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
-              let url = URL(string: name == "Brave" ? "brave://extensions" : "chrome://extensions") else { return }
-        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
-    }
-    @State private var folderError: String?
-    func revealExtension() {
-        do {
-            let folder = try tracker.prepareExtensionFolder()
-            guard NSWorkspace.shared.open(folder) else {
-                folderError = "Finder could not open the extension folder at " + folder.path
-                return
-            }
-        } catch {
-            folderError = error.localizedDescription
+    @State private var storeError: String?
+    private func openStore(_ browser: URL) {
+        guard let file = Bundle.main.url(forResource: "store-extension-id", withExtension: "txt"),
+              let raw = try? String(contentsOf: file, encoding: .utf8),
+              case let id = raw.trimmingCharacters(in: .whitespacesAndNewlines),
+              id.range(of: "^[a-p]{32}$", options: .regularExpression) != nil,
+              let url = URL(string: "https://chromewebstore.google.com/detail/tempolens/" + id) else {
+            storeError = "The store link is unavailable. Please update TempoLens."
+            return
+        }
+        NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            if let error { DispatchQueue.main.async { storeError = error.localizedDescription } }
         }
     }
     var browserPage: some View {
@@ -471,35 +467,32 @@ struct Shell: View {
             heading("Browsers", "Connect the extension to collect website activity.")
             ForEach(["Brave", "Chrome"], id: \.self) { name in
                 let id = name == "Brave" ? "com.brave.Browser" : "com.google.Chrome"
-                let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil
+                let browser = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         Image(systemName: "globe.americas.fill").font(.system(size: 22)).foregroundStyle(Ink.accent)
                         Text(name).font(.system(size: 19, weight: .semibold))
                         Spacer()
                         StatusDot(color: tracker.connected(name) ? Ink.mint : .orange)
-                        Text(tracker.connected(name) ? "Connected" : installed ? "Not connected" : "Not installed")
+                        Text(tracker.connected(name) ? "Connected" : browser != nil ? "Not connected" : "Not installed")
                             .font(.system(size: 12)).foregroundStyle(Ink.muted)
                     }
-                    Text("Load the TempoLens extension in this browser to share open tab activity locally.")
-                        .font(.system(size: 13)).foregroundStyle(Ink.muted)
-                    HStack {
-                        Button("Open extensions") { openExtensions(name) }.disabled(!installed)
-                        Button("Open extension folder") { revealExtension() }
-                    }.buttonStyle(.bordered)
+                    Button("Open Chrome Web Store") {
+                        if let browser { openStore(browser) }
+                    }.buttonStyle(.borderedProminent).disabled(browser == nil)
                 }.padding(20).panel()
             }
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow(title: "Setup")
-                Text("Open extensions, enable Developer mode, choose Load unpacked, and select the extension folder. Set the browser name in the extension popup if needed.")
+                Text("Open the store in your browser, then choose Add to Brave or Add to Chrome. Confirm the installation and check the TempoLens popup for a connection.")
                     .font(.system(size: 13)).foregroundStyle(Ink.muted)
                 Text(tracker.setupMessage).font(.system(size: 11)).foregroundStyle(Ink.muted)
             }.padding(18).panel()
-        }.alert("Could not open extension folder", isPresented: Binding(
-            get: { folderError != nil }, set: { if !$0 { folderError = nil } }
+        }.alert("Could not open Chrome Web Store", isPresented: Binding(
+            get: { storeError != nil }, set: { if !$0 { storeError = nil } }
         )) {
-            Button("OK", role: .cancel) { folderError = nil }
-        } message: { Text(folderError ?? "") }
+            Button("OK", role: .cancel) { storeError = nil }
+        } message: { Text(storeError ?? "") }
     }
     @State private var pairingCode = ""
     @State private var replacingPairing = false

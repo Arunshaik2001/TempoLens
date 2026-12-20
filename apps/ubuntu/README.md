@@ -20,7 +20,7 @@ Launch TempoLens from the application menu. In Settings, enable **Start TempoLen
 
 ## Browser extension
 
-Open TempoLens → Browsers → Open extension folder. In Brave open brave://extensions or in Chrome open chrome://extensions. Enable Developer mode, choose Load unpacked, and select the browser-extension folder shown by TempoLens. Open the extension popup and select the correct browser name if needed. Private windows are excluded.
+In TempoLens → Browsers, choose Open Chrome Web Store for Brave or Chrome. Add TempoLens and confirm the installation. Check the extension popup for the connection status. Private windows are excluded.
 
 If a site icon is missing, open its tab, then open the TempoLens browser popup and choose **Improve icons for open tabs**. The browser may ask for access to the icon servers used by the currently open tabs. This is optional. TempoLens also uses the browser's local favicon cache without this permission. Icons for sites no longer open can be recovered when you revisit them. No external icon service is used.
 

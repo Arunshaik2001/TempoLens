@@ -25,6 +25,16 @@ class StoreReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ids.allowed_origins(config)
 
+    def test_store_link(self):
+        config = ROOT / "shared/store-extension-id.txt"
+        self.assertEqual(ids.store_url(config), "https://chromewebstore.google.com/detail/tempolens/jfpmaagjbeimnjdjijlpecpebfbfonnj")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "id.txt"
+            for invalid in ("", "invalid/path"):
+                path.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    ids.store_url(path)
+
     def test_zip(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "extension.zip"

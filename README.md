@@ -33,7 +33,7 @@ Use macOS 14 or later with Xcode Command Line Tools. From the repository root ru
 open apps/macos/build/TempoLens.app
 ```
 
-Stop the old tracker first. For a local installation run `bash "apps/macos/Update TempoLens.command"`. This builds and ad hoc signs the app and backs up the previous copy when present. Select the extension folder from the Browsers page and load it unpacked. The Mac build needs verification on macOS.
+Stop the old tracker first. For a local installation run `bash "apps/macos/Update TempoLens.command"`. This builds and ad hoc signs the app and backs up the previous copy when present. In TempoLens → Browsers, choose Open Chrome Web Store for Brave or Chrome. Add TempoLens and confirm the installation. Check the extension popup for the connection status. Private windows are excluded.
 
 ### Sync and reports
 

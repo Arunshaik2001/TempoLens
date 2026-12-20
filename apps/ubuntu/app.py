@@ -5,6 +5,7 @@ import math
 import os
 from grouping import aggregate_rows
 import weekly
+from extension_ids import store_url
 import json
 from pathlib import Path
 import subprocess
@@ -958,19 +959,46 @@ class TempoApp(Adw.Application):
 
     def browsers(self, body):
         body.append(label("Connect Brave or Chrome to track website domains.", "muted"))
-        panel = card()
-        panel.append(label("Browser extension", "heading"))
-        panel.append(label("Enable Developer mode in your browser's extensions page, then choose Load unpacked and select this folder.", "muted"))
-        path = HERE / "browser-extension"
-        panel.append(label(str(path), "muted"))
-        panel.append(button("Open extension folder", lambda: Gio.AppInfo.launch_default_for_uri(path.as_uri(), None)))
-        body.append(panel)
-        for name in ("Brave", "Chrome"):
+        body.append(label("Open the store, choose Add to Brave or Add to Chrome, then confirm the installation.", "muted"))
+        config = HERE / "store-extension-id.txt"
+        if not config.exists():
+            config = HERE.parents[1] / "shared/store-extension-id.txt"
+        try:
+            url = store_url(config)
+        except (OSError, ValueError):
+            url = None
+            body.append(label("The store link is unavailable. Please update TempoLens.", "muted"))
+
+        def launch(browser, status):
+            try:
+                if browser.launch_uris([url], None):
+                    return
+            except GLib.Error:
+                pass
+            status.set_text("Could not open the Chrome Web Store. Check your browser installation.")
+
+        for name, desktop_ids in (
+            ("Brave", ("brave-browser.desktop", "brave_brave.desktop", "com.brave.Browser.desktop")),
+            ("Chrome", ("google-chrome.desktop", "google-chrome-stable.desktop", "com.google.Chrome.desktop")),
+        ):
+            browser = None
+            for desktop_id in desktop_ids:
+                try:
+                    browser = Gio.DesktopAppInfo.new(desktop_id)
+                except (TypeError, GLib.Error):
+                    continue
+                if browser:
+                    break
             line = card()
             line.append(label(name, "heading"))
             state = self.tracker.browser.get(name)
             connected = state and __import__("time").monotonic() - state[0] < 150
-            line.append(label("Connected" if connected else "Not connected", "muted"))
+            status = label("Connected" if connected else "Not connected", "muted")
+            line.append(status)
+            if browser and url:
+                line.append(button("Open Chrome Web Store", lambda app=browser, text=status: launch(app, text), "suggested-action"))
+            elif url:
+                line.append(Gtk.LinkButton.new_with_label(url, "Open Chrome Web Store in default browser"))
             body.append(line)
 
     def save_ui(self):
