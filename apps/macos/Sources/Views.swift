@@ -450,6 +450,7 @@ struct Shell: View {
     }
     @State private var storeError: String?
     private func openStore(_ browser: URL) {
+        tracker.installHosts()
         guard let file = Bundle.main.url(forResource: "store-extension-id", withExtension: "txt"),
               let raw = try? String(contentsOf: file, encoding: .utf8),
               case let id = raw.trimmingCharacters(in: .whitespacesAndNewlines),

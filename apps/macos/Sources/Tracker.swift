@@ -336,12 +336,16 @@ final class Tracker: ObservableObject {
         ]
         do {
             let data = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
-            for path in paths.values {
+            var configured = false
+            for (name, path) in paths {
+                let id = name == "Brave" ? "com.brave.Browser" : "com.google.Chrome"
+                guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil else { continue }
+                configured = true
                 let dir = home.appendingPathComponent(path, isDirectory: true)
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try data.write(to: dir.appendingPathComponent("com.tempolens.host.json"), options: .atomic)
             }
-            setupMessage = "Local connections configured"
+            setupMessage = configured ? "Local connections configured" : "Install Brave or Chrome to get started."
         } catch { setupMessage = "Could not configure connections: " + error.localizedDescription }
     }
     func drainInbox() {
