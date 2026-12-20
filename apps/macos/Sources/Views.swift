@@ -177,18 +177,21 @@ struct Shell: View {
                 reportTimeMenu
                 Text(WeeklyDelivery.duration(current.total))
                     .font(.system(size: 38, weight: .bold, design: .rounded)).monospacedDigit()
+                Text(current.estimated ? "Estimated from older history" : "Overlapping time counted once")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 if reportTime != .foreground {
-                    Text("Open app times can overlap. Background time includes idle time.")
+                    Text("Background time includes idle time.")
                         .font(.system(size: 12)).foregroundStyle(Ink.muted)
                 }
                 if prior.hasData {
+                    if prior.estimated { Text("Prior week includes estimated history.").font(.system(size: 12)).foregroundStyle(Ink.muted) }
                     Text("Prior week: " + WeeklyDelivery.duration(prior.total) + " · " +
                          (current.total >= prior.total ? "+" : "−") +
                          WeeklyDelivery.duration(abs(current.total - prior.total)))
                 } else { Text("No prior week data available.") }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading).panel()
             rankingPair(weeklyRows(current.apps, kind: "app"), weeklyRows(current.sites, kind: "site"))
-            Text("Website time is included in browser time. Totals sum devices in the selected scope. Background time can overlap across apps and tabs. Visit counts are unavailable in hourly history. Offline devices may have incomplete data.")
+            Text("Website time is included in browser time. Totals count overlapping app and device time once where intervals are available. Rankings show individual times and can overlap. Visit counts are unavailable in hourly history. Offline devices may have incomplete data.")
                 .font(.system(size: 13)).foregroundStyle(Ink.muted)
         }
     }
@@ -292,10 +295,8 @@ struct Shell: View {
                 Text(duration(tracker.activityTotal(day, time: reportTime)))
                     .font(.system(size: 43, weight: .semibold, design: .rounded)).tracking(-2)
                     .contentTransition(.numericText())
-                if reportTime != .foreground {
-                    Text("Sum of app times · may overlap")
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-                }
+                Text(tracker.activityCoverage(day, time: reportTime).estimated ? "Estimated from older history" : "Overlapping time counted once")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
                 HStack(spacing: 7) {
                     StatusDot(color: tracker.state.paused || tracker.idle || tracker.locked ? .orange : Ink.mint)
                     Text(page == .history ? "Daily total" : tracker.state.paused ? "Tracking paused" : tracker.locked ? "Screen locked" : tracker.idle ? "Mac is idle" : tracker.reportDevice == "all" && !tracker.remoteDevices.isEmpty ? "Combined device time" : "Activity report")

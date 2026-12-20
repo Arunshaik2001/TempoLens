@@ -207,12 +207,20 @@ class Tracker:
             finally:
                 p.unlink(missing_ok=True)
 
-    def add(self, kind, ident, name, system, foreground, seconds, stamp):
+    def add(self, kind, ident, name, system, foreground, seconds, stamp, start=None):
         day = stamp.strftime("%Y-%m-%d")
         key = f"{day}|{stamp.hour}|{kind}|{ident}"
         b = self.state["buckets"].setdefault(key, {"day": day, "hour": stamp.hour, "kind": kind,
             "id": ident, "name": name, "system": system, "foreground": 0, "background": 0})
         b["foreground" if foreground else "background"] += seconds
+        if kind in ("app", "site") and start is not None:
+            spans = b.get("spans") or []
+            b["spans"] = spans
+            end = start + seconds
+            if spans and spans[-1]["foreground"] == foreground and abs(spans[-1]["end"] - start) < 0.001:
+                spans[-1]["end"] = end
+            else:
+                spans.append(dict(start=start, end=end, foreground=foreground))
         self.dirty = True
 
     def checkpoint(self, now, wall, newest_input):
@@ -251,7 +259,7 @@ class Tracker:
                         foreground = ident == focused
                         if foreground and not active: continue
                         system = self.state["systemOverrides"].get(ident, ident in SYSTEM)
-                        self.add("app", ident, app["name"], system, foreground, seconds, stamp)
+                        self.add("app", ident, app["name"], system, foreground, seconds, stamp, cursor)
                     sites = {}
                     for browser, (seen, report) in self.browser.items():
                         if now - (wall - midpoint) - seen >= 150 or report.get("paused"): continue
@@ -263,7 +271,7 @@ class Tracker:
                                 sites[domain] = sites.get(domain, False) or (front and tab.get("selected", False))
                     for domain, foreground in sites.items():
                         if foreground and not active: continue
-                        self.add("site", domain, domain, False, foreground, seconds, stamp)
+                        self.add("site", domain, domain, False, foreground, seconds, stamp, cursor)
                     cursor = end
 
     def tick(self):
