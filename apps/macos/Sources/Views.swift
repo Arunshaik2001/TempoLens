@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import SafariServices
 import ServiceManagement
 
 enum SectionPage: String, CaseIterable, Identifiable {
@@ -154,8 +155,9 @@ struct Shell: View {
     }
     var weeklyReport: some View {
         let week = WeekRange(containing: weekDate)
-        let current = WeekSummary.aggregate(tracker.reportBuckets, week: week, overrides: tracker.state.systemOverrides, time: reportTime)
-        let prior = WeekSummary.aggregate(tracker.reportBuckets, week: week.previous, overrides: tracker.state.systemOverrides, time: reportTime)
+        let projected = tracker.reportBuckets.flatMap { $0.projected(merge: tracker.mergeBrowsers) }
+        let current = WeekSummary.aggregate(projected, week: week, overrides: tracker.state.systemOverrides, time: reportTime)
+        let prior = WeekSummary.aggregate(projected, week: week.previous, overrides: tracker.state.systemOverrides, time: reportTime)
         return VStack(alignment: .leading, spacing: 20) {
             heading("Weekly insights", "Activity by week.")
             HStack {
@@ -173,6 +175,7 @@ struct Shell: View {
                     }
                 }.pickerStyle(.menu).frame(maxWidth: 280)
             }
+            browserMergeControl
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     reportTimeMenu
@@ -195,7 +198,7 @@ struct Shell: View {
         ranks.map { rank in
             var row = ActivityRow(id: kind + ":" + rank.id, name: rank.name, kind: kind,
                 system: false, foreground: rank.seconds, background: 0, mode: .foreground,
-                keys: [kind + ":" + rank.id], deviceID: "local")
+                keys: [kind + ":" + (rank.id.components(separatedBy: " · ").first ?? rank.id)], deviceID: "local")
             row.summed = rank.seconds
             return row
         }
@@ -265,7 +268,13 @@ struct Shell: View {
             }
         }
     }
+    var browserMergeControl: some View {
+        Toggle("Merge websites across browsers", isOn: smooth($tracker.mergeBrowsers))
+            .toggleStyle(SmoothSwitchStyle())
+            .help("Count each domain once per device or show a row for each browser.")
+    }
     @ViewBuilder var mergeControl: some View {
+        browserMergeControl
             if !tracker.remoteDevices.isEmpty {
                 Picker("Devices", selection: smooth($tracker.reportDevice)) {
                     Text("All devices").tag("all")
@@ -475,7 +484,7 @@ struct Shell: View {
                         Text(name).font(.system(size: 19, weight: .semibold))
                         Spacer()
                         StatusDot(color: tracker.connected(name) ? Ink.mint : .orange)
-                        Text(tracker.connected(name) ? "Connected" : browser != nil ? "Not connected" : "Not installed")
+                        Text(browser != nil ? tracker.browserStatus(name) : "Not installed")
                             .font(.system(size: 12)).foregroundStyle(Ink.muted)
                     }
                     Button("Open Chrome Web Store") {
@@ -483,13 +492,44 @@ struct Shell: View {
                     }.buttonStyle(.borderedProminent).disabled(browser == nil)
                 }.padding(20).panel()
             }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Firefox").font(.headline)
+                    Spacer()
+                    Text(tracker.browserStatus("Firefox"))
+                }
+                Text("In Firefox, open about:debugging → This Firefox → Load Temporary Add-on. Select TempoLens-firefox.zip after each restart.")
+                    .foregroundStyle(Ink.muted)
+                Button("Show Firefox package") {
+                    tracker.installHosts()
+                    if let url = Bundle.main.url(forResource: "TempoLens-firefox", withExtension: "zip") {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                }
+            }.padding(20).panel()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Safari").font(.headline)
+                    Spacer()
+                    Text(tracker.browserStatus("Safari"))
+                }
+                if Bundle.main.object(forInfoDictionaryKey: "TempoLensGroup") != nil {
+                    Button("Open Safari Extensions") {
+                        SFSafariApplication.showPreferencesForExtension(withIdentifier: "com.tempolens.mac.Safari") { error in
+                            if let error { DispatchQueue.main.async { storeError = error.localizedDescription } }
+                        }
+                    }
+                } else {
+                    Text("Safari requires a TempoLens build signed with the Safari extension.").foregroundStyle(Ink.muted)
+                }
+            }.padding(20).panel()
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow(title: "Setup")
-                Text("Open the store in your browser, then choose Add to Brave or Add to Chrome. Confirm the installation and check the TempoLens popup for a connection.")
+                Text("For each Brave or Chrome profile, open the store and choose Add to Brave or Add to Chrome. Confirm the installation and check the TempoLens popup for a connection.")
                     .font(.system(size: 13)).foregroundStyle(Ink.muted)
                 Text(tracker.setupMessage).font(.system(size: 11)).foregroundStyle(Ink.muted)
             }.padding(18).panel()
-        }.alert("Could not open Chrome Web Store", isPresented: Binding(
+        }.alert("Could not open browser setup", isPresented: Binding(
             get: { storeError != nil }, set: { if !$0 { storeError = nil } }
         )) {
             Button("OK", role: .cancel) { storeError = nil }

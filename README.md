@@ -1,6 +1,6 @@
 # TempoLens
 
-TempoLens records foreground and background activity on Ubuntu GNOME and macOS. The optional Brave and Chrome extension reports website domains. A paired Mac can sync with the Ubuntu dashboard over a trusted local network.
+TempoLens records foreground and background activity on Ubuntu GNOME and macOS. See [browser and profile setup](docs/browsers.md) for Brave, Chrome, the Firefox test package and the signed Safari build. A paired Mac can sync with the Ubuntu dashboard over a trusted local network.
 
 ## Start on another computer
 

@@ -20,7 +20,7 @@ if let header = readExactly(4) {
     if length > 0 && length <= 1_048_576, let data = readExactly(Int(length)),
        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
        json["type"] as? String == "snapshot",
-       ["Brave", "Chrome"].contains(json["browser"] as? String ?? ""),
+       ["Brave", "Chrome", "Firefox"].contains(json["browser"] as? String ?? ""),
        json["tabs"] is [Any] {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("TempoLens/Inbox", isDirectory: true)

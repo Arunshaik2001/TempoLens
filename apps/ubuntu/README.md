@@ -20,6 +20,8 @@ Launch TempoLens from the application menu. In Settings, enable **Start TempoLen
 
 ## Browser extension
 
+See [browser and profile setup](../../docs/browsers.md) for Firefox, multiple profiles and the browser merge toggle.
+
 In TempoLens → Browsers, choose Open Chrome Web Store for Brave or Chrome. Add TempoLens and confirm the installation. Check the extension popup for the connection status. Private windows are excluded.
 
 If a site icon is missing, open its tab, then open the TempoLens browser popup and choose **Improve icons for open tabs**. The browser may ask for access to the icon servers used by the currently open tabs. This is optional. TempoLens also uses the browser's local favicon cache without this permission. Icons for sites no longer open can be recovered when you revisit them. No external icon service is used.

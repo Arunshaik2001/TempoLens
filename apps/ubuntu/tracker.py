@@ -1,4 +1,5 @@
 import base64
+from copy import deepcopy
 import datetime as dt
 import hashlib
 import json
@@ -17,7 +18,7 @@ from sync import private_write
 ROOT = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "tempolens"
 SYSTEM = {"org.gnome.Nautilus.desktop", "org.gnome.Settings.desktop", "org.gnome.Shell.Extensions.desktop",
           "org.gnome.SystemMonitor.desktop", "org.gnome.Software.desktop", "org.gnome.Terminal.desktop"}
-BROWSER_IDS = {"Brave": ("brave",), "Chrome": ("google-chrome", "com.google.chrome")}
+from browser_activity import BROWSER_IDS, remember, active_sites
 
 class Tracker:
     def __init__(self):
@@ -156,7 +157,8 @@ class Tracker:
     def snapshot(self, include_icons=False):
         with self.lock:
             result = {"id": self.id, "name": socket.gethostname(), "platform": "Ubuntu",
-                      "buckets": {key: dict(bucket) for key, bucket in self.state["buckets"].items()},
+                      "buckets": {key: dict(bucket, browserTimes=deepcopy(bucket["browserTimes"])) if "browserTimes" in bucket else dict(bucket)
+                                  for key, bucket in self.state["buckets"].items()},
                       "inventory": list(self.inventory)}
         if include_icons:
             icons = {}
@@ -192,7 +194,7 @@ class Tracker:
             try:
                 report = json.loads(p.read_text())
                 if report.get("type") == "snapshot" and report.get("browser") in BROWSER_IDS:
-                    self.browser[report["browser"]] = (time.monotonic(), report)
+                    remember(self.browser, report, time.monotonic() - max(0, time.time() - p.stat().st_mtime))
                     for tab in report.get("tabs", []):
                         if tab.get("icon"):
                             data = base64.b64decode(tab["icon"], validate=True)
@@ -207,12 +209,16 @@ class Tracker:
             finally:
                 p.unlink(missing_ok=True)
 
-    def add(self, kind, ident, name, system, foreground, seconds, stamp, start=None):
+    def add(self, kind, ident, name, system, foreground, seconds, stamp, start=None, sources=None):
         day = stamp.strftime("%Y-%m-%d")
         key = f"{day}|{stamp.hour}|{kind}|{ident}"
+        if sources: key += "|browsers"
         b = self.state["buckets"].setdefault(key, {"day": day, "hour": stamp.hour, "kind": kind,
             "id": ident, "name": name, "system": system, "foreground": 0, "background": 0})
         b["foreground" if foreground else "background"] += seconds
+        for browser, front in (sources or {}).items():
+            times = b.setdefault("browserTimes", {}).setdefault(browser, {"foreground": 0, "background": 0})
+            times["foreground" if front else "background"] += seconds
         if kind in ("app", "site") and start is not None:
             spans = b.get("spans") or []
             b["spans"] = spans
@@ -260,18 +266,12 @@ class Tracker:
                         if foreground and not active: continue
                         system = self.state["systemOverrides"].get(ident, ident in SYSTEM)
                         self.add("app", ident, app["name"], system, foreground, seconds, stamp, cursor)
-                    sites = {}
-                    for browser, (seen, report) in self.browser.items():
-                        if now - (wall - midpoint) - seen >= 150 or report.get("paused"): continue
-                        if not any(any(part in a["id"].lower() for part in BROWSER_IDS[browser]) for a in apps): continue
-                        front = any(part in focused.lower() for part in BROWSER_IDS[browser])
-                        for tab in report.get("tabs", []):
-                            domain = tab.get("domain", "")
-                            if domain:
-                                sites[domain] = sites.get(domain, False) or (front and tab.get("selected", False))
-                    for domain, foreground in sites.items():
-                        if foreground and not active: continue
-                        self.add("site", domain, domain, False, foreground, seconds, stamp, cursor)
+                    sites = active_sites(self.browser, apps, focused, now - (wall - midpoint))
+                    for domain, sources in sites.items():
+                        if not active:
+                            sources = {name: front for name, front in sources.items() if not front}
+                        if sources:
+                            self.add("site", domain, domain, False, any(sources.values()), seconds, stamp, cursor, sources)
                     cursor = end
 
     def tick(self):
@@ -307,6 +307,7 @@ class Tracker:
             self.bridge = self.events = False
             self.focus = "GNOME bridge unavailable"
         self.drain()
+        self.browser = {k: v for k, v in self.browser.items() if now - v[0] < 150}
         if now - self.last_heartbeat >= 30:
             for root in (ROOT, Path.home() / "snap/brave/common/tempolens"):
                 try:

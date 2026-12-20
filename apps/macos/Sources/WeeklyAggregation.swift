@@ -60,9 +60,10 @@ struct WeekSummary {
             } else if b.kind == "site" {
                 let domain = b.id.lowercased()
                 guard !domain.isEmpty, domain.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == ":" }) else { continue }
-                var r = sites[domain] ?? WeekRank(id: domain, name: domain, seconds: 0)
+                let label = domain + (b.sourceBrowser.map { " · " + $0 } ?? "")
+                var r = sites[label] ?? WeekRank(id: label, name: label, seconds: 0)
                 r.seconds += time.seconds(b.foreground, b.background)
-                sites[domain] = r
+                sites[label] = r
             }
         }
         func ranked(_ values: [String: WeekRank]) -> [WeekRank] {

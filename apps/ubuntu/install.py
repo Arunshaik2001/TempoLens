@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-from extension_ids import allowed_origins
+from extension_ids import allowed_origins, register_firefox
 
 source = Path(__file__).resolve().parent
 data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
@@ -36,8 +36,11 @@ for item in source.iterdir():
     dest = target / item.name
     if item.is_dir(): shutil.copytree(item, dest, dirs_exist_ok=True)
     else: shutil.copy2(item, dest)
+subprocess.run(["/usr/bin/python3", str(source.parents[1] / "shared/package_browser.py"),
+                "firefox", str(target / "TempoLens-firefox.zip")], check=True)
 host = target / "native-host.py"
 host.chmod(0o755)
+register_firefox(Path.home(), host)
 manifest = {"name": "com.tempolens.host", "description": "TempoLens local activity bridge",
             "path": str(host), "type": "stdio",
             "allowed_origins": origins}

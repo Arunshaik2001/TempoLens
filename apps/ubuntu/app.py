@@ -5,6 +5,7 @@ import math
 import os
 from grouping import aggregate_rows
 import weekly
+from browser_activity import project
 from extension_ids import store_url
 import json
 from pathlib import Path
@@ -572,7 +573,9 @@ class TempoApp(Adw.Application):
         for key, device in devices.items():
             if self.scope not in ("all", key): continue
             label_name = device["platform"] if len(devices) > 1 and self.scope == "all" else ""
-            result.extend(dict(b, _device=key, _label=label_name) for b in device["buckets"].values())
+            result.extend(dict(b, _device=key, _label=label_name)
+                          for raw in device["buckets"].values()
+                          for b in project(raw, self.settings.get("mergeBrowsers", True)))
             if include_installed:
                 for app in device.get("inventory", []):
                     result.append(dict(app, day="", hour=0, kind="app", foreground=0, background=0,
@@ -582,6 +585,16 @@ class TempoApp(Adw.Application):
     def device_controls(self, body, show_merge=True):
         devices = self.devices()
         if self.scope not in devices and self.scope != "all": self.scope = "all"
+        options = box(False)
+        options.append(label("Merge websites across browsers"))
+        merge = SmoothSwitch(active=self.settings.get("mergeBrowsers", True), valign=Gtk.Align.CENTER)
+        def change_browser_merge(widget, _):
+            self.settings["mergeBrowsers"] = widget.get_active()
+            self.save_ui()
+            self.render()
+        merge.connect("notify::active", change_browser_merge)
+        options.append(merge)
+        body.append(options)
         if len(devices) < 2: return
         line = box(False)
         names = ["all"] + list(devices)
@@ -958,7 +971,7 @@ class TempoApp(Adw.Application):
         self.render()
 
     def browsers(self, body):
-        body.append(label("Connect Brave or Chrome to track website domains.", "muted"))
+        body.append(label("Connect each browser profile to track website domains.", "muted"))
         body.append(label("Open the store, choose Add to Brave or Add to Chrome, then confirm the installation.", "muted"))
         config = HERE / "store-extension-id.txt"
         if not config.exists():
@@ -968,6 +981,11 @@ class TempoApp(Adw.Application):
         except (OSError, ValueError):
             url = None
             body.append(label("The store link is unavailable. Please update TempoLens.", "muted"))
+
+        def connection(name):
+            count = sum(source == name for source, _ in self.tracker.browser)
+            if count > 1: return f"Connected · {count} profiles"
+            return "Connected" if count else "Not connected"
 
         def launch(browser, status):
             try:
@@ -991,15 +1009,22 @@ class TempoApp(Adw.Application):
                     break
             line = card()
             line.append(label(name, "heading"))
-            state = self.tracker.browser.get(name)
-            connected = state and __import__("time").monotonic() - state[0] < 150
-            status = label("Connected" if connected else "Not connected", "muted")
+            status = label(connection(name), "muted")
             line.append(status)
             if browser and url:
                 line.append(button("Open Chrome Web Store", lambda app=browser, text=status: launch(app, text), "suggested-action"))
             elif url:
                 line.append(Gtk.LinkButton.new_with_label(url, "Open Chrome Web Store in default browser"))
             body.append(line)
+
+        firefox = card()
+        firefox.append(label("Firefox", "heading"))
+        firefox.append(label(connection("Firefox"), "muted"))
+        firefox.append(label("In Firefox, open about:debugging → This Firefox → Load Temporary Add-on and select TempoLens-firefox.zip. Repeat after restarting Firefox.", "muted"))
+        archive = HERE / "TempoLens-firefox.zip"
+        if archive.exists():
+            firefox.append(button("Show Firefox package", lambda: Gio.AppInfo.launch_default_for_uri(HERE.as_uri(), None)))
+        body.append(firefox)
 
     def save_ui(self):
         private_write(ROOT / "ui.json", self.settings)
@@ -1306,7 +1331,7 @@ class TempoApp(Adw.Application):
             maximum = max((seconds for _, seconds in current[key]), default=1)
             def make_week_rank(entry, kind=key, maximum=maximum):
                 index, (name, seconds) = entry
-                ident = current["app_ids"].get(name, name) if kind == "apps" else name
+                ident = current["app_ids"].get(name, name) if kind == "apps" else name.split(" · ")[0]
                 row = dict(kind="app" if kind == "apps" else "site", ids=[ident], name=name,
                            system=False, foreground=seconds, background=0, total=seconds)
                 block = box(True, 6)

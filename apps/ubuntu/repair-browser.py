@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import time
-from extension_ids import allowed_origins
+from extension_ids import allowed_origins, register_firefox
 
 data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
 config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
@@ -14,6 +14,7 @@ host = root / "app/native-host.py"
 if not host.is_file():
     raise SystemExit("TempoLens is missing. Extract the latest archive and run ./install.sh first.")
 host.chmod(0o755)
+register_firefox(Path.home(), host)
 manifest = {"name": "com.tempolens.host", "description": "TempoLens local activity bridge",
             "path": str(host), "type": "stdio",
             "allowed_origins": allowed_origins(root / "app/store-extension-id.txt")}
