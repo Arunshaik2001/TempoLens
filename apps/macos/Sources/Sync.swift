@@ -28,6 +28,7 @@ struct Pairing: Codable {
     var fingerprint: String
     var token: String
     var transport: SyncTransport? = nil
+    var resumeID: String? = nil
     var resolvedTransport: SyncTransport { transport ?? .local }
     static func parse(_ code: String) -> Pairing? {
         guard code.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("tl1.") else { return nil }
@@ -145,24 +146,36 @@ extension Tracker {
             syncStatus = "This code belongs to " + pairing.resolvedTransport.title + ". Select that mode first."
             return false
         }
+        if pairing.resumeID != nil && !saveVisibleHistory() { return false }
         guard PairingKeychain.save(pairing, for: syncTransport) else { syncStatus = "Could not save pairing to Keychain."; return false }
+        if pairing.resumeID != nil {
+            UserDefaults.standard.set(true, forKey: "handoff-" + pairing.fingerprint.lowercased())
+            deltaFingerprint = nil
+        }
         self.pairing = pairing
         reportDevice = "all"
         syncGeneration += 1
         syncNow()
         return true
     }
+    @discardableResult
+    func saveVisibleHistory() -> Bool {
+        let url = root.appendingPathComponent("remote.json")
+        do {
+            try JSONEncoder().encode(remoteDevices).write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return true
+        } catch {
+            syncStatus = "Could not save device history. Check available disk space."
+            return false
+        }
+    }
     func unpair() {
-        if let pairing = pairing { removeDelta(pairing) }
+        guard saveVisibleHistory() else { return }
         PairingKeychain.delete(syncTransport)
         pairing = nil
         syncGeneration += 1
-        syncStatus = "Not paired"
-        if !SyncTransport.allCases.contains(where: { PairingKeychain.load($0) != nil }) {
-            remoteDevices = [:]
-            reportDevice = "local"
-            try? FileManager.default.removeItem(at: root.appendingPathComponent("remote.json"))
-        }
+        syncStatus = "Disconnected · history kept"
     }
     func syncNow() {
         guard let pairing = pairing, !syncInFlight else { return }

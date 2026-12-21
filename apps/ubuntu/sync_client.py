@@ -10,7 +10,8 @@ import uuid
 import zlib
 
 from sync import PORT, MAX_BODY, MAX_EXPANDED, TAILSCALE_RANGE, private_write, vpn_ipv4
-from sync_delta import apply_upload, ResetUpload
+from sync_delta import (apply_upload, ResetUpload, cached_device, content_index,
+                        omit_cached, restore_cached)
 
 
 def parse_pairing(code, mode):
@@ -41,7 +42,9 @@ def validate_pairing(data, mode):
         raise ValueError("Select the same network mode as the server.")
     if (mode == "tailscale" and host not in TAILSCALE_RANGE) or (mode == "local" and host in TAILSCALE_RANGE):
         raise ValueError("Check the server’s network address.")
-    return dict(host=str(host), port=PORT, transport=mode, fingerprint=data["fingerprint"], token=data["token"])
+    ident = str(uuid.UUID(str(data["resumeID"]))) if data.get("resumeID") else None
+    return dict(host=str(host), port=PORT, transport=mode, fingerprint=data["fingerprint"],
+                token=data["token"], resumeID=ident)
 
 
 def exchange(pair, message):
@@ -81,13 +84,32 @@ def hashes(items):
     return {k: hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest() for k, v in items.items()}
 
 
-def sync_once(server, pair):
+def resume_exchange(pair, upload, cache, root):
+    """Reconcile a new direction without treating an old server cursor as valid."""
+    ident = pair["resumeID"].lower()
+    if ident == upload["id"].lower():
+        raise ValueError("Choose a different device.")
+    index = content_index(upload)
+    offer = exchange(pair, {"version": 2, "probe": {"id": upload["id"], "hashes": list(index)}})
+    matches = offer["matches"]
+    partial = omit_cached(upload, index, matches)
+    old = cached_device(root, cache[ident]) if ident in cache else {}
+    known = content_index(old) if old else {}
+    response = exchange(pair, {"version": 2, "device": partial, "reuse": matches, "known": list(known)})
+    for n, patch in enumerate(response["devices"]):
+        if patch["id"] == ident:
+            response["devices"][n] = restore_cached(patch, old, known, response.pop("matched", []))
+            return response
+    raise ValueError("Server identity changed. Copy a new pairing code.")
+
+
+def sync_once(server, pair, handoff=None):
     """Commit the cursor only after all downloaded patches have been persisted."""
     path = server.root / "client-baseline.json"
     previous = json.loads(path.read_text()) if path.exists() else {}
     device = server.snapshot()
     ident = device["id"].lower()
-    if (previous.get("fingerprint") != pair["fingerprint"] or previous.get("id") != ident
+    if ((handoff is not None and pair.get("resumeID")) or previous.get("fingerprint") != pair["fingerprint"] or previous.get("id") != ident
             or not set(previous.get("peers", [])).issubset(server.peers)):
         previous = {}
     current = dict(id=ident, fingerprint=pair["fingerprint"], inventory=device.get("inventory", []),
@@ -103,7 +125,11 @@ def sync_once(server, pair):
         if previous.get("inventory") != current["inventory"]:
             upload["inventory"] = current["inventory"]
         try:
-            result = exchange(pair, dict(version=2, cursor=previous.get("cursor"), device=upload))
+            if not previous and pair.get("resumeID"):
+                cache = handoff if handoff is not None else server.peers
+                result = resume_exchange(pair, upload, cache, getattr(server, "icon_dir", server.root / "Icons").parent)
+            else:
+                result = exchange(pair, dict(version=2, cursor=previous.get("cursor"), device=upload))
             break
         except ResetUpload:
             if attempt:
@@ -112,7 +138,7 @@ def sync_once(server, pair):
     if result["version"] != 2 or not isinstance(result["cursor"], dict):
         raise ValueError("Unsupported sync version.")
     current["cursor"] = result["cursor"]
-    peers = set(previous.get("peers", []))
+    peers = set(server.peers) if result["reset"] else set(previous.get("peers", []))
     with server.lock:
         incoming = {str(uuid.UUID(d["id"])) for d in result["devices"]}
         if ident in incoming:

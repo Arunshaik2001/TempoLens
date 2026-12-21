@@ -70,11 +70,43 @@ private func compressSyncData(_ data: Data) throws -> Data {
     return output
 }
 
+private struct HandoffRequest: Encodable {
+    let pair: Pairing
+    let upload: DeltaUpload
+}
+
 final class DeltaClient {
-    func send(_ message: DeltaRequest, pairing: Pairing,
+    private func handoff(_ upload: DeltaUpload, pairing: Pairing, root: URL) throws -> DeltaResponse {
+        guard let script = Bundle.main.url(forResource: "sync_host", withExtension: "py", subdirectory: "sync") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let task = Process(), input = Pipe(), output = Pipe()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        task.arguments = ["-I", "-B", script.path, root.path]
+        task.standardInput = input
+        task.standardOutput = output
+        var data = try JSONEncoder().encode(HandoffRequest(pair: pairing, upload: upload))
+        data.append(10)
+        try task.run()
+        defer { if task.isRunning { task.terminate() } }
+        try input.fileHandleForWriting.write(contentsOf: data)
+        try input.fileHandleForWriting.close()
+        let result = output.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        guard task.terminationStatus == 0,
+              let response = try? JSONDecoder().decode(DeltaResponse.self, from: result),
+              response.version == 2, response.reset else { throw DeltaError.invalidResponse }
+        return response
+    }
+
+    func send(_ message: DeltaRequest, pairing: Pairing, root: URL,
               completion: @escaping (Result<DeltaResponse, Error>) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             do {
+                if message.device.reset && pairing.resumeID != nil {
+                    completion(.success(try self.handoff(message.device, pairing: pairing, root: root)))
+                    return
+                }
                 var components = URLComponents()
                 components.scheme = "https"; components.host = pairing.host
                 components.port = pairing.port; components.path = "/sync"
@@ -119,22 +151,20 @@ extension Tracker {
         guard deltaFingerprint != fingerprint else { return }
         deltaFingerprint = fingerprint
         legacySync = false
+        if pairing.resumeID != nil && UserDefaults.standard.bool(forKey: "handoff-" + fingerprint) {
+            // Keep the last committed DB until the new baseline commits atomically.
+            deltaState = nil
+            return
+        }
         deltaState = try? DeltaStore(deltaFile(pairing)).load()
         if let saved = deltaState { remoteDevices = saved.remote }
     }
-    func removeDelta(_ pairing: Pairing) {
-        let path = deltaFile(pairing).path
-        DeltaPersistence.queue.sync {
-            for suffix in ["", "-wal", "-shm"] {
-                try? FileManager.default.removeItem(atPath: path + suffix)
-            }
-        }
-        deltaState = nil
-        deltaFingerprint = nil
-        legacySync = false
-    }
     func performDelta(_ pairing: Pairing, forceReset: Bool = false) {
         let generation = syncGeneration
+        if forceReset && pairing.resumeID != nil && !saveVisibleHistory() {
+            syncInFlight = false
+            return
+        }
         let previous = deltaState ?? DeltaState()
         let local = state.buckets
         let inventory = installedApps
@@ -159,7 +189,7 @@ extension Tracker {
             base: reset ? nil : previous.token, next: token, buckets: changed, deleted: deleted,
             icons: changedIcons, removedIcons: removedIcons, inventory: inventoryChanged ? inventory : nil)
         let request = DeltaRequest(version: 2, cursor: previous.cursor, device: upload)
-        DeltaClient().send(request, pairing: pairing) { [weak self] result in
+        DeltaClient().send(request, pairing: pairing, root: self.root) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard self.syncGeneration == generation else {
@@ -218,6 +248,7 @@ extension Tracker {
                             }
                             switch saved {
                             case .success:
+                                UserDefaults.standard.removeObject(forKey: "handoff-" + pairing.fingerprint.lowercased())
                                 self.deltaState = nextState
                                 self.remoteDevices = nextState.remote
                                 self.syncStatus = "Last synced " + Date().formatted(date: .omitted, time: .shortened)

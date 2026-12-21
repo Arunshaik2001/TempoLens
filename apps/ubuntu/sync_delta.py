@@ -221,3 +221,78 @@ class PeerStore:
             self.db.execute("DELETE FROM sync_times WHERE peer=?", (ident,))
             self.db.execute("DELETE FROM peers WHERE id=?", (ident,))
             self.db.execute("DELETE FROM buckets WHERE peer=?", (ident,))
+
+
+# Role handoff. Only matching content identifiers cross the wire for cached
+# entries. Include device, field and key so matches can't move between records.
+def content_index(device):
+    def normalize(value):
+        # Swift Codable may write a whole-valued Double without a decimal point.
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        if isinstance(value, dict):
+            return {k: normalize(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [normalize(v) for v in value]
+        return value
+
+    index = {}
+    def add(field, key, value):
+        record = [device["id"].lower(), field, key, normalize(value)]
+        data = json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        index[hashlib.sha256(data.encode()).hexdigest()] = (field, key)
+    for field in ("buckets", "icons"):
+        for key, value in (device.get(field) or {}).items():
+            add(field, key, value)
+    if device.get("inventory") is not None:
+        add("inventory", None, device["inventory"])
+    return index
+
+
+def cached_device(root, device):
+    """Load only icons belonging to this device's application/site inventory."""
+    device = dict(device)
+    names = {"app:" + item["id"] for item in device.get("inventory") or []}
+    for bucket in device["buckets"].values():
+        if "id" in bucket:
+            names.add(("app:" if bucket.get("kind") == "app" else "") + bucket["id"])
+    names.update(device.get("_iconKeys", []))
+    icons = {}
+    for key in names:
+        file = root / "Icons" / (hashlib.sha256(key.lower().encode()).hexdigest() + ".png")
+        if file.is_file() and file.stat().st_size <= 16384:
+            icons[key] = base64.b64encode(file.read_bytes()).decode()
+    device["icons"] = icons
+    return device
+
+
+def omit_cached(device, index, matches):
+    result = dict(device, buckets=dict(device["buckets"]), icons=dict(device.get("icons") or {}))
+    for digest in matches:
+        field, key = index[digest]
+        if key is None:
+            result.pop(field, None)
+        else:
+            del result[field][key]
+    return result
+
+
+def restore_cached(partial, original, index, matches):
+    result = dict(partial, buckets=dict(partial["buckets"]), icons=dict(partial.get("icons") or {}))
+    for digest in matches:
+        if digest not in index:
+            raise ResetUpload()
+        field, key = index[digest]
+        if key is None:
+            result[field] = original[field]
+        else:
+            result[field][key] = original[field][key]
+    return result
+
+
+def resume_cache(server, ident):
+    peer = server.handoff.get(ident) or server.peers.get(ident)
+    if not peer:
+        return {}, {}
+    cached = cached_device(server.root, peer)
+    return cached, content_index(cached)

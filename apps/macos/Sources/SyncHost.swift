@@ -70,7 +70,7 @@ extension Tracker {
         let host = SyncHost()
         syncHost = host
         syncStatus = "Starting sync server…"
-        let config = ["transport": syncTransport.rawValue, "address": address, "peer": peer]
+        let config = ["deviceID": deviceID, "transport": syncTransport.rawValue, "address": address, "peer": peer]
         do {
             try host.start(root: root, configuration: config) { [weak self, weak host] data in
                 guard let self = self, let host = host, self.syncHost === host else { return }
@@ -108,6 +108,7 @@ extension Tracker {
     }
 
     func stopHosting() {
+        guard saveVisibleHistory() else { return }
         syncHost?.stop()
         syncHost = nil
         hostCode = ""

@@ -88,6 +88,8 @@ class SyncServer:
         self.peers = self.peer_store.load()
         self.sync_times = self.peer_store.sync_times()
         self.on_sync = None
+        self.handoff = {}  # Local-only cache. Never publish peers solely because they are cached.
+        self.device_id = None
 
     def record_success(self, ident):
         with self.lock:
@@ -149,6 +151,14 @@ class SyncServer:
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_args):
                 pass
+            def reply(self, response):
+                body = gzip.compress(json.dumps(response, separators=(",", ":")).encode(), compresslevel=5)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
             def do_POST(self):
                 try:
                     address = ipaddress.ip_address(self.client_address[0])
@@ -179,23 +189,43 @@ class SyncServer:
                     elif encoding != "identity":
                         self.send_error(415); return
                     message = json.loads(raw)
+                    if message.get("version") == 2 and "probe" in message:
+                        from sync_delta import resume_cache
+                        ident = str(uuid.UUID(message["probe"]["id"]))
+                        with parent.lock:
+                            _, index = resume_cache(parent, ident)
+                            matches = list(index.keys() & set(message["probe"]["hashes"]))
+                        self.reply({"matches": matches})
+                        return
                     if message.get("version") == 2:
                         from sync_delta import apply_upload, published_peers, ResetUpload
                         try:
                             with parent.lock:
-                                ident = apply_upload(parent, message["device"])
+                                upload = message["device"]
+                                if "reuse" in message:
+                                    from sync_delta import resume_cache, restore_cached
+                                    if not upload.get("reset") or message.get("cursor") is not None:
+                                        raise ValueError("Handoff requires a new baseline")
+                                    peer = str(uuid.UUID(upload["id"]))
+                                    cached, index = resume_cache(parent, peer)
+                                    upload = restore_cached(upload, cached, index, message["reuse"])
+                                ident = apply_upload(parent, upload)
+                                parent.handoff.pop(ident, None)
                                 devices = [parent.snapshot(), *published_peers(parent, None)]
                                 parent.publisher.refresh(devices)
                                 response = parent.publisher.changes(message.get("cursor"), ident)
+                                if "reuse" in message:
+                                    from sync_delta import content_index, omit_cached
+                                    known = set(message.get("known", []))
+                                    for n, patch in enumerate(response["devices"]):
+                                        if patch["id"] != devices[0]["id"].lower(): continue
+                                        index = content_index(patch)
+                                        matches = list(index.keys() & known)
+                                        response["devices"][n] = omit_cached(patch, index, matches)
+                                        response["matched"] = matches
                         except ResetUpload:
                             self.send_error(409); return
-                        body = gzip.compress(json.dumps(response, separators=(",", ":")).encode(), compresslevel=5)
-                        self.send_response(200)
-                        self.send_header("Content-Type", "application/json")
-                        self.send_header("Content-Encoding", "gzip")
-                        self.send_header("Content-Length", str(len(body)))
-                        self.end_headers()
-                        self.wfile.write(body)
+                        self.reply(response)
                         parent.record_success(ident)
                         return
                     device = message["device"]
@@ -221,6 +251,7 @@ class SyncServer:
                     device["name"] = device["name"][:100]
                     device["platform"] = str(device.get("platform", "Mac"))[:30]
                     with parent.lock:
+                        parent.handoff.pop(device["id"], None)
                         parent.peers[device["id"]] = device
                         parent.peer_store.save(device, reset=True, buckets=device["buckets"], deleted=[])
                         from sync_delta import public_device
@@ -252,7 +283,7 @@ class SyncServer:
         cert = (self.root / "sync-cert.pem").read_text()
         fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest()
         value = json.dumps({"host": host, "port": PORT, "fingerprint": fingerprint,
-                            "token": self.token, "transport": self.transport}, separators=(",", ":")).encode()
+                            "token": self.token, "transport": self.transport, "resumeID": self.device_id}, separators=(",", ":")).encode()
         return "tl1." + base64.urlsafe_b64encode(value).decode().rstrip("=")
 
     def rotate_token(self):

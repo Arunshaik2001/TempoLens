@@ -19,7 +19,7 @@ iconutil -c icns "$scratch/TempoLens.iconset" -o "$contents/Resources/TempoLens.
 swiftc -O "$project_dir/Sources/Host.swift" -o "$contents/Resources/bin/tempolens-host"
 swiftc -O -parse-as-library "$project_dir/Sources/Tracker.swift" "$project_dir/Sources/Sync.swift" "$project_dir/Sources/SyncHost.swift" "$project_dir/Sources/SyncDelta.swift" "$project_dir/Sources/WeeklyInsights.swift" "$project_dir/Sources/WeeklyAggregation.swift" "$project_dir/Sources/DeltaStore.swift" "$project_dir/Sources/Design.swift" "$project_dir/Sources/Views.swift" "$project_dir/Sources/App.swift" -framework SwiftUI -framework AppKit -o "$contents/MacOS/TempoLens"
 mkdir -p "$contents/Resources/sync"
-cp "$project_dir/scripts/sync_host.py" "$project_dir/../ubuntu/sync.py" "$project_dir/../ubuntu/sync_delta.py" "$contents/Resources/sync/"
+cp "$project_dir/scripts/sync_host.py" "$project_dir/../ubuntu/sync.py" "$project_dir/../ubuntu/sync_delta.py" "$project_dir/../ubuntu/sync_client.py" "$contents/Resources/sync/"
 rm -rf "$contents/Resources/extension"
 cp -R "$extension_dir" "$contents/Resources/extension"
 cp "$extension_dir/../store-extension-id.txt" "$contents/Resources/store-extension-id.txt"

@@ -34,7 +34,7 @@ class PairingRoles(unittest.TestCase):
         # Run the bundled helper in isolation with a loopback-only ephemeral listener.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for path in ("apps/ubuntu/sync.py", "apps/ubuntu/sync_delta.py", "apps/macos/scripts/sync_host.py"):
+            for path in ("apps/ubuntu/sync.py", "apps/ubuntu/sync_delta.py", "apps/ubuntu/sync_client.py", "apps/macos/scripts/sync_host.py"):
                 shutil.copy(ROOT / path, root)
             launcher = root / "runner.py"
             launcher.write_text("""
@@ -59,7 +59,7 @@ sync_host.main(pathlib.Path(sys.argv[1]))
                 def read():
                     return json.loads(proc.stdout.readline())
                 try:
-                    send(transport="local", address="192.168.1.21")
+                    send(transport="local", address="192.168.1.21", deviceID=remote["id"])
                     port = read()
                     pair = sync_client.parse_pairing(read()["code"], "local")
                     pair.update(host="127.0.0.1", port=port)

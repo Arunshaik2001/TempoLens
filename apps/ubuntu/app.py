@@ -441,8 +441,12 @@ class TempoApp(Adw.Application):
         self.add_action(action)
         self.tracker = Tracker()
         self.server = SyncServer(ROOT, lambda: self.tracker.snapshot(include_icons=True))
-        self.server.on_sync = lambda: GLib.idle_add(self.update_sync_status)
+        self.server.on_sync = lambda: GLib.idle_add(self.host_did_sync)
         self.host_server = self.server
+        self.server.device_id = self.tracker.id
+        self.history_file = ROOT / "handoff.json"
+        if self.history_file.exists():
+            self.server.handoff = json.loads(self.history_file.read_text())
         config = ROOT / "ui.json"
         if config.exists(): self.settings = json.loads(config.read_text())
         self.theme = self.settings.get("theme", "System")
@@ -535,6 +539,7 @@ class TempoApp(Adw.Application):
         if not pair or self.client_busy:
             return
         store = self.client_store(pair) if candidate else self.server
+        history = self.visible_peers() if candidate else None
         self.client_busy = True
         self.client_message = "Syncing…"
         if hasattr(self, "scroll") and self.page == "Device sync":
@@ -553,7 +558,7 @@ class TempoApp(Adw.Application):
             return False
         def send():
             try:
-                sync_once(store, pair)
+                sync_once(store, pair, history)
                 if candidate:
                     private_write(self.client_file, pair)
             except ValueError as error:
@@ -567,6 +572,8 @@ class TempoApp(Adw.Application):
 
     def disconnect_client(self):
         if self.client_busy: return
+        self.host_server.handoff.update(self.server.peers)
+        private_write(self.history_file, self.host_server.handoff)
         self.client_file.unlink(missing_ok=True)
         self.server = self.host_server
         self.scope = "all"
@@ -933,10 +940,13 @@ class TempoApp(Adw.Application):
         elif self.page == "Device sync": self.sync_page(body)
         else: self.settings_page(body)
 
+    def visible_peers(self):
+        return {**self.server.peers, **getattr(self.server, "handoff", {})}
+
     def devices(self):
         if self.render_devices is not None:
             return self.render_devices
-        return {"local": self.tracker.snapshot(), **self.server.peers}
+        return {"local": self.tracker.snapshot(), **self.visible_peers()}
 
     def buckets(self, include_installed=False):
         devices = self.devices()
@@ -1277,7 +1287,7 @@ class TempoApp(Adw.Application):
 
             if mode == "Mixed":
                 status = label("Mixed ⓘ", "muted")
-                details = mode_breakdown(row, self.server.peers)
+                details = mode_breakdown(row, self.visible_peers())
                 self.bind_bar(status, lambda badge, _: self.show_tip(badge, badge.get_width() / 2, 0, details))
                 status.update_property([Gtk.AccessibleProperty.DESCRIPTION], [details])
                 actions.append(status)
@@ -1479,11 +1489,21 @@ class TempoApp(Adw.Application):
     def save_ui(self):
         private_write(ROOT / "ui.json", self.settings)
 
+    def host_did_sync(self):
+        if self.history_file.exists():
+            if self.host_server.handoff:
+                private_write(self.history_file, self.host_server.handoff)
+            else:
+                self.history_file.unlink(missing_ok=True)
+        return self.update_sync_status()
+
     def update_sync_status(self):
         if self.page != "Device sync" or not hasattr(self, "sync_status"):
             return False
         timestamp = self.server.last_success()
-        if timestamp is not None:
+        if getattr(self.server, "handoff", None) and not self.server.server:
+            text = "Disconnected · history kept"
+        elif timestamp is not None:
             when = dt.datetime.fromtimestamp(timestamp)
             text = "Last synced " + when.strftime("%I:%M %p").lstrip("0")
         else:
@@ -1514,8 +1534,8 @@ class TempoApp(Adw.Application):
         else:
             self.host_panel(body, transport)
         body.append(label("Devices received", "heading"))
-        if not self.server.peers: body.append(label("No paired devices yet.", "muted"))
-        for ident, peer in list(self.server.peers.items()):
+        if not self.visible_peers(): body.append(label("No paired devices yet.", "muted"))
+        for ident, peer in list(self.visible_peers().items()):
             row = box(False)
             row.append(expand(label(peer["name"] + " · " + peer["platform"])))
             if not self.client_pair and not self.client_busy:
@@ -1528,15 +1548,15 @@ class TempoApp(Adw.Application):
         if self.client_pair:
             panel.append(label("Paired with " + self.client_pair["host"], "heading"))
             panel.append(label("Disconnect to host sync on this device." if not self.enter_code else
-                               "Sync runs automatically. Disconnect to change networks.", "muted"))
+                               "Sync runs automatically. Disconnecting keeps your history on this device.", "muted"))
             actions = box(False, 10)
             actions.set_sensitive(not self.client_busy)
             actions.append(sync_button("Sync now", self.sync_client, "view-refresh-symbolic", "accent"))
-            actions.append(sync_button("Disconnect", self.disconnect_client))
+            actions.append(sync_button("Disconnect and keep history", self.disconnect_client))
             panel.append(actions)
         elif self.settings.get("syncEnabled") or self.server.server:
             panel.append(label("This device is hosting sync", "heading"))
-            panel.append(label("Stop hosting before connecting to another server. Existing clients will stop syncing until you enable hosting again.", "muted"))
+            panel.append(label("Stop hosting to connect to another server. Your history stays here. Existing clients will pause syncing.", "muted"))
             def stop_host():
                 self.server.stop()
                 self.settings["syncEnabled"] = False
@@ -1646,6 +1666,8 @@ class TempoApp(Adw.Application):
         self.render()
 
     def forget_peer(self, ident):
+        self.server.handoff.pop(ident, None)
+        private_write(self.history_file, self.server.handoff)
         self.server.forget(ident)
         self.render()
 

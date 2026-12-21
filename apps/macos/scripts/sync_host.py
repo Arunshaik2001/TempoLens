@@ -10,7 +10,7 @@ import threading
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sync import SyncServer, local_address, vpn_ipv4, TAILSCALE_RANGE
+from sync import private_write, SyncServer, local_address, vpn_ipv4, TAILSCALE_RANGE
 from sync_delta import public_device
 
 
@@ -28,6 +28,16 @@ def mac_tail_address():
 def main(root):
     os.umask(0o077)
     config = json.loads(sys.stdin.readline())
+    history = root / "remote.json"
+    cached = json.loads(history.read_text()) if history.exists() else {}
+    if "upload" in config:
+        # One role-change exchange. Swift commits the reconstructed response
+        # to its usual delta store and handles all subsequent syncs directly.
+        from sync_client import resume_exchange, validate_pairing
+        pair = validate_pairing(config["pair"], config["pair"].get("transport", "local"))
+        result = resume_exchange(pair, config["upload"], cached, root)
+        print(json.dumps(result, separators=(",", ":")), flush=True)
+        return
     mode = config["transport"]
     host = config.get("address", "").strip()
     if not host:
@@ -55,10 +65,18 @@ def main(root):
             raise ValueError("Snapshot timed out.") from None
 
     server = SyncServer(root, snapshot)
+    server.device_id = config.get("deviceID")
+    server.handoff = cached
+    saved_ids = set(cached)
 
     def publish():
         with server.lock:
-            devices = [public_device(d) for d in server.peers.values()]
+            visible = {**server.peers, **server.handoff}
+            devices = [public_device(d) for d in visible.values()]
+            if saved_ids != set(server.handoff):
+                # The server SQLite store now owns the refreshed device.
+                private_write(history, server.handoff)
+                saved_ids.intersection_update(server.handoff)
         emit(devices=devices, completed=server.last_success())
 
     server.on_sync = publish

@@ -585,14 +585,14 @@ struct Shell: View {
                 HStack {
                     Button("Sync now") { tracker.syncNow() }.disabled(tracker.syncInFlight)
                     Button("Replace pairing") { replacingPairing = true }
-                    Button("Unpair this mode", role: .destructive) { tracker.unpair() }
+                    Button("Disconnect and keep history") { tracker.unpair() }
                 }
             }
         }.padding(20).panel()
     }
     @ViewBuilder private var hostControls: some View {
         if tracker.pairing != nil {
-            Text("Already connected to a server in this mode. Unpair under Enter pairing code before hosting.")
+            Text("Already connected to a server in this mode. Disconnect under Enter pairing code to host here. Your history will stay visible.")
                 .font(.system(size: 12)).foregroundStyle(Ink.muted)
             Button("Manage connection") { generateCode = false }
         } else if let server = tracker.syncHost {

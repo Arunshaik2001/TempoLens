@@ -34,7 +34,9 @@ Either computer can host. Open **Device sync** on Ubuntu and **Settings → Devi
 
 1. On the computer that stays online, select **Generate pairing code**. Pick a network below, check the address and enable the sync server. Copy the pairing code privately.
 2. On the other computer, select **Enter pairing code**, choose the same network, paste the code and select **Pair device**. Check the last sync time on both devices.
-3. To switch roles, stop hosting on the old server and disconnect or unpair the old client first. Unpairing on Mac can clear cached remote activity. Local tracking history stays on each device. Generate a new code on the new server.
+3. To switch roles, update both devices first. Stop hosting on the old server. On the old client choose **Disconnect and keep history**. Both dashboards retain the last synced history. Enable hosting on that client, copy the new code and enter it on the other device.
+
+During a host change the devices compare content fingerprints. Matching records, icons and inventories are reused from local storage. Changes and missing records are sent over pinned TLS. Deleted records are omitted from the rebuilt snapshot. The next sync uses ordinary incremental updates. An older server code or an empty cache may require a full first transfer. Only pair devices you trust. Disconnecting preserves history and does not revoke access on the host.
 
 ### Network options
 
