@@ -21,6 +21,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from tracker import Tracker, ROOT, SYSTEM
+from sync_client import load_pairing, parse_pairing, sync_once
 from sync import SyncServer, local_address, tailscale_address, vpn_ipv4, private_write
 
 HERE = Path(__file__).resolve().parent
@@ -324,6 +325,8 @@ progressbar.sites progress { background: linear-gradient(to right, #427bd8, #7fb
 progressbar trough { background: alpha(#948bb8,0.18); border-radius: 8px; min-height: 5px; }
 window.tempo-night { background: #0c101a; color: #f3f5fc; }
 window.tempo-night headerbar { background: #131926; color: #edf2ff; box-shadow: inset 0 -1px #30384e; }
+.root:not(.dark):not(.contrast) .peak { color: #006453; font-weight: 600; font-size: 13px; }
+.root:not(.dark):not(.contrast) .axis { color: #56516f; font-size: 11px; }
 .dark:not(.contrast) .peak { color: #85ece1; font-weight: 600; font-size: 13px; }
 .dark:not(.contrast) .axis { color: #c4cbe2; font-size: 11px; }
 .dark:not(.contrast) .rank-time.app-time, .dark:not(.contrast) image.app-time { color: #c9baff; }
@@ -439,6 +442,7 @@ class TempoApp(Adw.Application):
         self.tracker = Tracker()
         self.server = SyncServer(ROOT, lambda: self.tracker.snapshot(include_icons=True))
         self.server.on_sync = lambda: GLib.idle_add(self.update_sync_status)
+        self.host_server = self.server
         config = ROOT / "ui.json"
         if config.exists(): self.settings = json.loads(config.read_text())
         self.theme = self.settings.get("theme", "System")
@@ -454,7 +458,22 @@ class TempoApp(Adw.Application):
         self.tracker.tick()
         self.schedule_checks()
         self.check_weekly()
+        self.client_busy = False
+        self.client_message = ""
+        self.client_file = ROOT / "client-pairing.json"
+        self.client_pair = None
+        if self.client_file.exists():
+            try:
+                self.client_pair = load_pairing(self.client_file, self.settings.get("syncTransport", "local"))
+            except (ValueError, OSError):
+                self.client_message = "Couldn’t restore the saved connection. Please pair again."
+        self.enter_code = bool(self.client_pair or self.client_message)
         GLib.timeout_add_seconds(60, self.retry_sync)
+        if self.client_pair:
+            self.settings["syncEnabled"] = False
+            self.server = self.client_store(self.client_pair)
+            self.sync_client()
+
         if self.settings.get("syncEnabled"):
             if self.settings.get("syncTransport") == "tailscale":
                 self.retry_sync()
@@ -504,7 +523,61 @@ class TempoApp(Adw.Application):
         self.server.start(transport or self.settings.get("syncTransport", "local"), tail_ip=tail_ip,
                           vpn_host=self.settings.get("vpnHost"), vpn_peer=self.settings.get("vpnPeer"))
 
+    def client_store(self, pair):
+        # The server republishes its peers. Never mix downloaded client data into that store.
+        fingerprint = pair["fingerprint"]
+        store = SyncServer(ROOT / "clients" / fingerprint, self.host_server.snapshot)
+        store.icon_dir = ROOT / "Icons"
+        return store
+
+    def sync_client(self, candidate=None):
+        pair = candidate or self.client_pair
+        if not pair or self.client_busy:
+            return
+        store = self.client_store(pair) if candidate else self.server
+        self.client_busy = True
+        self.client_message = "Syncing…"
+        if hasattr(self, "scroll") and self.page == "Device sync":
+            self.render()
+        def finish(error):
+            self.client_busy = False
+            self.client_message = error
+            if not error and candidate:
+                self.server = store
+                self.client_pair = pair
+                self.scope = "all"
+                self.settings.pop("syncError", None)
+                self.save_ui()
+            if hasattr(self, "scroll") and self.page == "Device sync":
+                self.render()
+            return False
+        def send():
+            try:
+                sync_once(store, pair)
+                if candidate:
+                    private_write(self.client_file, pair)
+            except ValueError as error:
+                message = str(error)
+            except Exception:
+                message = "Sync failed. Check that the server is running and reachable."
+            else:
+                message = ""
+            GLib.idle_add(finish, message)
+        threading.Thread(target=send, daemon=True).start()
+
+    def disconnect_client(self):
+        if self.client_busy: return
+        self.client_file.unlink(missing_ok=True)
+        self.server = self.host_server
+        self.scope = "all"
+        self.client_pair = None
+        self.client_message = ""
+        self.render()
+
     def retry_sync(self):
+        if self.client_pair:
+            self.sync_client()
+            return True
         if self.retry_running or self.server.server or not self.settings.get("syncEnabled"):
             return True
         if self.settings.get("syncTransport") != "tailscale":
@@ -822,7 +895,7 @@ class TempoApp(Adw.Application):
         view = (self.page, self.scope, self.kind, self.settings.get("mergeDevices", True),
                 self.settings.get("mergeBrowsers", True), getattr(self, "report_date", None),
                 getattr(self, "week_date", None), self.settings.get("reportTimes", {}).get(self.page),
-                self.settings.get("syncTransport"), self.settings.get("syncEnabled"))
+                self.settings.get("syncTransport"), self.settings.get("syncEnabled"), getattr(self, "enter_code", False))
         different_page = self.last_view is None or self.page != self.last_view[0]
         transition = self.last_view is not None and view != self.last_view and animations_enabled()
         self.pages.set_transition_duration(205 if different_page else 165)
@@ -965,11 +1038,9 @@ class TempoApp(Adw.Application):
         info = box(True, 4)
         info.append(time_picker)
         info.append(label(duration(total), "metric"))
-        style = Adw.StyleManager.get_default()
         peak = hours.index(max(hours))
         if hours[peak]:
             summary = label(f"Peak {peak:02}:00 · {duration(hours[peak])}", "peak")
-            style.bind_property("dark", summary, "visible", GObject.BindingFlags.SYNC_CREATE)
             info.append(summary)
         hero.append(info)
         chart = Gtk.DrawingArea(hexpand=True)
@@ -1026,6 +1097,8 @@ class TempoApp(Adw.Application):
                     continue
                 if self.tip_owner is _area and _area.hover_hour == i:
                     cr.set_source_rgba(0.47, 0.32, 0.87, 1)
+                elif i == peak and value:
+                    cr.set_source_rgb(0.04, 0.52, 0.44)
                 else:
                     cr.set_source_rgba(0.60, 0.49, 0.95, 0.9 if value else 0.20)
                 cr.rectangle(i * (w + gap), height - h, w, h)
@@ -1038,7 +1111,6 @@ class TempoApp(Adw.Application):
             if hour:
                 axis.append(expand(box(False, 0)))
             axis.append(label(f"{hour:02}:00", "axis"))
-        style.bind_property("dark", axis, "visible", GObject.BindingFlags.SYNC_CREATE)
         plot.append(axis)
         hero.append(plot)
         body.append(hero)
@@ -1420,12 +1492,80 @@ class TempoApp(Adw.Application):
         return False
 
     def sync_page(self, body):
-        body.append(label("Choose how your Mac connects to this Ubuntu device.", "muted"))
+        body.append(label("Generate a code on one device and enter it on the other. Use the same network mode on both.", "muted"))
+        roles = ["Generate pairing code", "Enter pairing code"]
+        def select_role(value):
+            self.enter_code = value == roles[1]
+            self.client_message = ""
+            self.queue_view(120)
+        tabs = smooth_segments(roles, roles[int(self.enter_code)], select_role)
+        tabs.set_halign(Gtk.Align.START)
+        tabs.set_sensitive(not self.client_busy)
+        body.append(tabs)
         transport = self.settings.get("syncTransport", "local")
         choices = {"Local Network": "local", "Tailscale": "tailscale", "Custom VPN": "vpn"}
-        body.append(smooth_segments(list(choices),
+        networks = smooth_segments(list(choices),
             next((name for name, value in choices.items() if value == transport), "Local Network"),
-            lambda choice: self.change_transport(choices[choice])))
+            lambda choice: self.change_transport(choices[choice]))
+        networks.set_sensitive(not (self.client_busy or self.client_pair))
+        body.append(networks)
+        if self.enter_code or self.client_pair:
+            self.client_panel(body, transport)
+        else:
+            self.host_panel(body, transport)
+        body.append(label("Devices received", "heading"))
+        if not self.server.peers: body.append(label("No paired devices yet.", "muted"))
+        for ident, peer in list(self.server.peers.items()):
+            row = box(False)
+            row.append(expand(label(peer["name"] + " · " + peer["platform"])))
+            if not self.client_pair and not self.client_busy:
+                row.append(sync_button("Forget", lambda i=ident: self.forget_peer(i)))
+            body.append(row)
+
+    def client_panel(self, body, transport):
+        panel = card()
+        body.append(panel)
+        if self.client_pair:
+            panel.append(label("Paired with " + self.client_pair["host"], "heading"))
+            panel.append(label("Disconnect to host sync on this device." if not self.enter_code else
+                               "Sync runs automatically. Disconnect to change networks.", "muted"))
+            actions = box(False, 10)
+            actions.set_sensitive(not self.client_busy)
+            actions.append(sync_button("Sync now", self.sync_client, "view-refresh-symbolic", "accent"))
+            actions.append(sync_button("Disconnect", self.disconnect_client))
+            panel.append(actions)
+        elif self.settings.get("syncEnabled") or self.server.server:
+            panel.append(label("This device is hosting sync", "heading"))
+            panel.append(label("Stop hosting before connecting to another server. Existing clients will stop syncing until you enable hosting again.", "muted"))
+            def stop_host():
+                self.server.stop()
+                self.settings["syncEnabled"] = False
+                self.save_ui()
+                self.render()
+            panel.append(sync_button("Stop hosting", stop_host))
+        elif not self.client_busy:
+            panel.append(label("Connect to a sync server", "heading"))
+            panel.append(label("Paste a code from a device you trust. Pairing shares your activity and app icons with the server.", "muted"))
+            entry = Gtk.PasswordEntry(hexpand=True, placeholder_text="Paste pairing code")
+            row = box(False, 10)
+            row.append(entry)
+            feedback = label("", "muted")
+            def submit():
+                try:
+                    pair = parse_pairing(entry.get_text(), transport)
+                except ValueError as error:
+                    feedback.set_text(str(error))
+                    return
+                entry.set_text("")
+                self.sync_client(pair)
+            entry.connect("activate", lambda *_: submit())
+            row.append(sync_button("Pair device", submit, style="accent"))
+            panel.append(row)
+            panel.append(feedback)
+        if self.client_message:
+            panel.append(label(self.client_message, "muted"))
+
+    def host_panel(self, body, transport):
         panel = card()
         panel.append(label({"tailscale": "Tailscale sync", "vpn": "Custom VPN sync"}.get(transport, "Local network sync"), "heading"))
         if transport == "tailscale":
@@ -1436,14 +1576,14 @@ class TempoApp(Adw.Application):
             if not address:
                 panel.append(label("Install Tailscale and sign in on Ubuntu, then refresh.", "muted"))
         elif transport == "vpn":
-            panel.append(label("Enter the VPN IPv4 addresses. Your VPN must allow connections from Mac to Ubuntu.", "muted"))
+            panel.append(label("Enter the VPN IPv4 addresses. Your VPN must allow the other device to connect to Ubuntu.", "muted"))
             self.vpn_host = Gtk.Entry(text=self.settings.get("vpnHost", ""))
             self.vpn_peer = Gtk.Entry(text=self.settings.get("vpnPeer", ""))
             self.vpn_host.set_placeholder_text("Ubuntu VPN IPv4")
-            self.vpn_peer.set_placeholder_text("Mac VPN IPv4")
+            self.vpn_peer.set_placeholder_text("Other device’s VPN IPv4")
             panel.append(label("Ubuntu VPN address", "muted"))
             panel.append(self.vpn_host)
-            panel.append(label("Allowed Mac VPN address", "muted"))
+            panel.append(label("Allowed VPN address for the other device", "muted"))
             panel.append(self.vpn_peer)
             self.vpn_message = label("", "muted")
             panel.append(sync_button("Save VPN addresses", self.save_vpn_addresses))
@@ -1469,30 +1609,26 @@ class TempoApp(Adw.Application):
         if self.server.server:
             host = self.server.bind_host if transport in ("tailscale", "vpn") else self.settings.get("host", local_address())
             code = self.server.pairing_code(host)
+            copied = label("", "muted")
             def copy():
                 Gdk.Display.get_default().get_clipboard().set(code)
+                copied.set_text("Copied. Keep this code private.")
             panel.append(Gtk.Separator())
             actions = box(False, 10)
             actions.append(sync_button("Copy pairing code", copy, "edit-copy-symbolic", "accent"))
             actions.append(sync_button("Reset pairing code", self.reset_pairing, "view-refresh-symbolic", "reset"))
             panel.append(actions)
-            panel.append(label("On Mac, select the same sync mode and paste this code.", "muted"))
-            panel.append(label("Resetting the code means you’ll need to pair your Mac again.", "muted"))
+            panel.append(copied)
+            panel.append(label("On the other device, choose Enter pairing code and paste this code.", "muted"))
+            panel.append(label("Resetting the code means you’ll need to pair all connected devices again.", "muted"))
         else:
             panel.append(label("Waiting for Tailscale to reconnect." if self.settings.get("syncEnabled") and transport == "tailscale"
                                else "Enable the server to generate a pairing code.", "muted"))
         if self.settings.get("syncError"): panel.append(label(self.settings["syncError"], "muted"))
         body.append(panel)
-        body.append(label("Devices received", "heading"))
-        if not self.server.peers: body.append(label("No paired devices yet.", "muted"))
-        for ident, peer in list(self.server.peers.items()):
-            row = box(False)
-            row.append(expand(label(peer["name"] + " · " + peer["platform"])))
-            row.append(sync_button("Forget", lambda i=ident: self.forget_peer(i)))
-            body.append(row)
 
     def change_transport(self, transport):
-        if transport == self.settings.get("syncTransport", "local"): return
+        if self.client_busy or self.client_pair or transport == self.settings.get("syncTransport", "local"): return
         was_running = bool(self.server.server) or bool(self.settings.get("syncEnabled"))
         if self.server.server: self.server.stop()
         self.settings["syncTransport"] = transport
@@ -1532,7 +1668,7 @@ class TempoApp(Adw.Application):
         try:
             host = str(vpn_ipv4(self.vpn_host.get_text()))
             peer = str(vpn_ipv4(self.vpn_peer.get_text()))
-            if host == peer: raise ValueError("Ubuntu and Mac need different VPN addresses.")
+            if host == peer: raise ValueError("The two devices need different VPN addresses.")
         except ValueError as e:
             self.vpn_message.set_text(str(e))
             return
@@ -1674,7 +1810,7 @@ class TempoApp(Adw.Application):
         apps = ", ".join(x[0] + " " + duration(x[1]) for x in data["apps"][:3]) or "None"
         sites = ", ".join(x[0] + " " + duration(x[1]) for x in data["sites"][:3]) or "None"
         notification.set_body(f'{duration(data["total"])} foreground · Apps: {apps} · Sites: {sites}')
-        notification.set_default_action_and_target_value("app.weekly-report", GLib.Variant("s", start.isoformat()))
+        notification.set_default_action_and_target("app.weekly-report", GLib.Variant("s", start.isoformat()))
         self.settings["weeklyLast"] = start.isoformat()
         self.save_ui()
         self.send_notification("weekly-" + start.isoformat(), notification)

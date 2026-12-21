@@ -14,8 +14,8 @@ For an existing clean checkout, run `git switch main` and `git pull --ff-only` b
 
 | Directory | Purpose |
 | --- | --- |
-| [apps/macos](apps/macos) | SwiftUI dashboard, tracker, sync client and native messaging host |
-| [apps/ubuntu](apps/ubuntu) | GTK dashboard, GNOME bridge, Python host and sync server |
+| [apps/macos](apps/macos) | SwiftUI dashboard, tracker, sync client and server, and native messaging host |
+| [apps/ubuntu](apps/ubuntu) | GTK dashboard, GNOME bridge, Python host, sync client and server |
 | [shared/browser-extension](shared/browser-extension) | One Manifest V3 extension used by both builds |
 | [tests](tests) | Synthetic activity and native messaging checks |
 | [docs](docs/development.md) | Device integration, debugging and open work |
@@ -37,7 +37,11 @@ Stop the old tracker first. For a local installation run `bash "apps/macos/Updat
 
 ### Sync and reports
 
-Enable Device sync on Ubuntu and pair the Mac privately. Choose All devices and toggle **Merge matching apps and websites**. Matching uses app display names with common aliases, or hostnames ignoring case and the www prefix. Other subdomains stay separate. Times are additive even when devices overlap. Website time is already included in browser time.
+Either Ubuntu or Mac can host. Open **Device sync** (under Settings on Mac). Choose **Generate pairing code** on the device that stays online, select a network, enable the server and copy the code privately. Choose **Enter pairing code** on the other device, select the same network and pair. See [sync setup](apps/ubuntu/README.md#sync-with-mac) for network settings and role changes.
+
+The Mac build packages the same Python sync server as Ubuntu. Build from the full checkout with the Xcode Command Line Tools installed. Hosting uses `/usr/bin/python3` and OpenSSL on the Mac.
+
+Choose All devices and toggle **Merge matching apps and websites**. Matching uses app display names with common aliases, or hostnames ignoring case and the www prefix. Other subdomains stay separate. Times are additive even when devices overlap. Website time is already included in browser time.
 
 ### Checks
 

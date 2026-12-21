@@ -519,11 +519,16 @@ struct Shell: View {
     }
     @State private var pairingCode = ""
     @State private var replacingPairing = false
+    @State private var generateCode = false
+    @State private var serverAddress = ""
+    @State private var allowedPeer = ""
+    @State private var copiedCode = false
+    @State private var confirmResetCode = false
     private var syncTransportDescription: String {
         switch tracker.syncTransport {
         case .local: return "Connect both devices to the same reachable local network."
         case .tailscale: return "Install Tailscale on both devices and sign into the same tailnet. They can be on different networks."
-        case .vpn: return "Connect both devices to your VPN. On Ubuntu, enter both VPN IPv4 addresses and enable sync."
+        case .vpn: return "Connect both devices to your VPN. Enter both VPN IPv4 addresses on the device hosting sync."
         }
     }
     var syncSettings: some View {
@@ -533,20 +538,38 @@ struct Shell: View {
                 Spacer()
                 Text(tracker.syncStatus).font(.system(size: 11)).foregroundStyle(Ink.muted)
             }
+            Text("Generate a code on one device and enter it on the other. Use the same network mode on both.")
+                .font(.system(size: 12)).foregroundStyle(Ink.muted)
+            SmoothSegments(titles: [("Generate pairing code", true), ("Enter pairing code", false)],
+                selection: smooth($generateCode)).frame(maxWidth: 440)
+                .onAppear { generateCode = tracker.syncHost != nil }
+                .onChange(of: generateCode) { _ in
+                    pairingCode = ""
+                    copiedCode = false
+                    replacingPairing = false
+                }
             SmoothSegments(titles: SyncTransport.allCases.map { ($0.title, $0) }, selection: smooth(Binding(
                 get: { tracker.syncTransport },
                 set: { transport in
                     pairingCode = ""
                     replacingPairing = false
+                    serverAddress = ""
+                    allowedPeer = ""
                     tracker.selectTransport(transport)
                 }
-            ))).frame(maxWidth: 460)
+            ))).frame(maxWidth: 460).disabled(tracker.syncHost != nil)
             Text(syncTransportDescription)
                 .font(.system(size: 13)).foregroundStyle(Ink.muted)
-            if tracker.pairing == nil || replacingPairing {
-                Text("On Ubuntu, select the same mode in Device sync, enable the server, and copy the pairing code.")
+            if generateCode {
+                hostControls
+            } else if tracker.syncHost != nil {
+                Text("Stop hosting to connect to another device. Existing clients will stop syncing.")
                     .font(.system(size: 12)).foregroundStyle(Ink.muted)
-                SecureField("Ubuntu pairing code", text: $pairingCode).textFieldStyle(.roundedBorder)
+                Button("Stop hosting") { tracker.stopHosting() }
+            } else if tracker.pairing == nil || replacingPairing {
+                Text("Paste a code from a device you trust. Pairing shares your activity and app icons with the server.")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                SecureField("Paste pairing code", text: $pairingCode).textFieldStyle(.roundedBorder)
                 HStack {
                     Button("Pair device") {
                         if tracker.pair(pairingCode) {
@@ -567,6 +590,51 @@ struct Shell: View {
             }
         }.padding(20).panel()
     }
+    @ViewBuilder private var hostControls: some View {
+        if tracker.pairing != nil {
+            Text("Already connected to a server in this mode. Unpair under Enter pairing code before hosting.")
+                .font(.system(size: 12)).foregroundStyle(Ink.muted)
+            Button("Manage connection") { generateCode = false }
+        } else if let server = tracker.syncHost {
+            if !tracker.hostCode.isEmpty {
+                Text("On your other device, choose Enter pairing code. Keep this code private.")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                HStack {
+                    Button(copiedCode ? "Copied" : "Copy pairing code") {
+                        NSPasteboard.general.clearContents()
+                        copiedCode = NSPasteboard.general.setString(tracker.hostCode, forType: .string)
+                    }.buttonStyle(.borderedProminent)
+                    Button("Reset pairing code") { confirmResetCode = true }
+                        .alert("Reset pairing code?", isPresented: $confirmResetCode) {
+                            Button("Reset", role: .destructive) {
+                                copiedCode = false
+                                server.send(["reset": true])
+                            }
+                            Button("Cancel", role: .cancel) {}
+                        } message: { Text("All clients will need to pair again.") }
+                }
+                ForEach(Array(tracker.remoteDevices.values).sorted { $0.name < $1.name }) { device in
+                    Text(device.name + " · " + device.platform).font(.system(size: 12))
+                }
+            }
+            Button("Stop hosting") { tracker.stopHosting(); copiedCode = false }
+        } else {
+            Text("Keep TempoLens running on this Mac so paired devices can sync with it.")
+                .font(.system(size: 12)).foregroundStyle(Ink.muted)
+            if tracker.syncTransport == .vpn {
+                TextField("This Mac’s VPN IPv4 address", text: $serverAddress)
+                TextField("Other device’s VPN IPv4 address", text: $allowedPeer)
+            } else {
+                TextField("This Mac’s IPv4 address (automatic)", text: $serverAddress)
+                    .textFieldStyle(.roundedBorder).frame(maxWidth: 300)
+            }
+            Button("Enable sync server") {
+                copiedCode = false
+                tracker.startHosting(address: serverAddress, peer: allowedPeer)
+            }.disabled(tracker.syncInFlight || (tracker.syncTransport == .vpn && (serverAddress.isEmpty || allowedPeer.isEmpty)))
+        }
+    }
+
     @State private var confirmClear = false
     @State private var loginEnabled = false
     @State private var loginApproval = false

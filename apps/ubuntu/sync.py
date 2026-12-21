@@ -117,7 +117,7 @@ class SyncServer:
             bind_host = str(vpn_ipv4(vpn_host))
             allowed_peer = vpn_ipv4(vpn_peer)
             if str(allowed_peer) == bind_host:
-                raise ValueError("Ubuntu and Mac need different VPN addresses.")
+                raise ValueError("The two devices need different VPN addresses.")
         else:
             bind_host = "0.0.0.0" if transport == "local" else (tail_ip or tailscale_address())
         if transport == "tailscale" and bind_host:

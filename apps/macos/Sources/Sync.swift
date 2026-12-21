@@ -129,7 +129,7 @@ final class SyncClient {
 
 extension Tracker {
     func selectTransport(_ transport: SyncTransport) {
-        guard transport != syncTransport else { return }
+        guard syncHost == nil, transport != syncTransport else { return }
         syncGeneration += 1
         syncTransport = transport
         UserDefaults.standard.set(transport.rawValue, forKey: "syncTransport")
@@ -139,6 +139,7 @@ extension Tracker {
     }
     @discardableResult
     func pair(_ code: String) -> Bool {
+        guard syncHost == nil else { return false }
         guard let pairing = Pairing.parse(code) else { syncStatus = "Invalid pairing code."; return false }
         guard pairing.resolvedTransport == syncTransport else {
             syncStatus = "This code belongs to " + pairing.resolvedTransport.title + ". Select that mode first."
@@ -216,6 +217,11 @@ extension Tracker {
            let devices = try? JSONDecoder().decode([String: SyncDevice].self, from: data) { remoteDevices = devices }
         pairing = PairingKeychain.load(syncTransport)
         syncStatus = pairing == nil ? "Not paired" : "Waiting to sync"
+        if pairing == nil, let config = UserDefaults.standard.dictionary(forKey: "syncHostConfig") as? [String: String],
+           config["transport"] == syncTransport.rawValue {
+            startHosting(address: config["address"] ?? "", peer: config["peer"] ?? "")
+            return
+        }
         if pairing == nil && remoteDevices.isEmpty { reportDevice = "local" }
         if pairing != nil { syncNow() }
     }

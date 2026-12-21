@@ -137,7 +137,7 @@ def apply_upload(parent, upload):
     for key in upload.get("deleted", []): buckets.pop(key, None)
     buckets.update(incoming)
     for key in upload.get("removedIcons", []): icons.discard(key)
-    icon_dir = parent.root / "Icons"
+    icon_dir = getattr(parent, "icon_dir", parent.root / "Icons")
     icon_dir.mkdir(exist_ok=True, mode=0o700)
     for key, encoded in upload.get("icons", {}).items():
         if not isinstance(key, str) or len(key) > 253 or not isinstance(encoded, str) or len(encoded) > 22000:

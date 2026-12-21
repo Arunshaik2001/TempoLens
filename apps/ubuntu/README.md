@@ -30,35 +30,25 @@ These instructions target normal Brave and Chrome installations. For Snap Brave,
 
 ## Sync with Mac
 
-TempoLens offers three sync modes in Device sync. Ubuntu hosts the encrypted sync server, and the Mac connects to it. Only one server mode runs at a time.
+Either computer can host. Open **Device sync** on Ubuntu and **Settings → Device sync** on Mac. If your current pairing works, keep it. Both directions exchange activity and icons incrementally.
 
-### Local Network
+1. On the computer that stays online, select **Generate pairing code**. Pick a network below, check the address and enable the sync server. Copy the pairing code privately.
+2. On the other computer, select **Enter pairing code**, choose the same network, paste the code and select **Pair device**. Check the last sync time on both devices.
+3. To switch roles, stop hosting on the old server and disconnect or unpair the old client first. Unpairing on Mac can clear cached remote activity. Local tracking history stays on each device. Generate a new code on the new server.
 
-1. Connect both devices to the same reachable, trusted LAN.
-2. On Ubuntu, select Local Network, verify the Ubuntu address, and enable the sync server.
-3. Copy the pairing code. On Mac, open Settings → Device sync, select Local Network, and paste the code.
+### Network options
 
-### Tailscale
+- **Local Network** requires a trusted LAN and a reachable private IPv4 address. On Mac, leave the address blank for automatic detection or enter the correct address if multiple interfaces are active.
+- **Tailscale** requires both devices on the same tailnet. Keep Tailscale connected. The server binds to its Tailscale IPv4 address. On Mac, enter that address manually if automatic detection selects the wrong interface.
+- **Custom VPN** requires a VPN that permits device-to-device traffic. Enter both VPN IPv4 addresses on the server. It accepts only the specified client address. Use private or shared-range IPv4 addresses and replace the pairing if the server address changes.
 
-1. Install Tailscale on both devices and sign into the same tailnet. See https://tailscale.com/docs/how-to/quickstart.
-2. On Ubuntu, select Tailscale in Device sync. Refresh status if needed, then enable the server.
-3. Copy the pairing code. On Mac, select Tailscale in Settings → Device sync and paste the code.
-4. Keep Tailscale connected on both devices. The Mac can then sync across different networks.
+Permit TCP port 47832 from the client to the host in the relevant firewall or network rules. Keep TempoLens running on both devices. Mac hosting uses the Python 3 supplied by Xcode Command Line Tools and the bundled server scripts. Ubuntu clients sync about once per minute. Mac clients sync about every minute on power and every two minutes on battery.
 
-Tailscale mode uses the Ubuntu device's Tailscale IPv4 address and binds the server to that address. Allow TCP port 47832 from the Mac through the Ubuntu firewall and tailnet access rules if needed. The current implementation supports Tailscale's default IPv4 range. Switching modes on Ubuntu restarts the server on the selected network. Mac saves a separate pairing for each mode.
+### Privacy
 
-### Custom VPN
+The code contains a secret. Sync uses TLS with a pinned certificate fingerprint and a bearer token. Reset the code on the host to revoke access for all clients, then pair again. Forgetting a snapshot or stopping the server does not revoke a code. Connected clients can receive other devices’ activity from the same server. Only pair trusted devices.
 
-1. Connect both devices to a VPN that permits device-to-device traffic.
-2. On Ubuntu, choose Custom VPN. Enter Ubuntu's VPN IPv4 address and the Mac's VPN IPv4 address, then save and enable the server.
-3. Copy the pairing code privately. On Mac, select Custom VPN in Settings → Device sync and pair.
-4. Permit TCP port 47832 from the Mac's VPN address in the Ubuntu firewall if needed.
-
-Custom VPN binds to the entered Ubuntu address and accepts only the specified Mac source address, in addition to TLS certificate pinning and the pairing token. It supports RFC 1918 and shared-range IPv4 addresses. If the VPN changes addresses, update the settings and replace the pairing. VPNs that block peer traffic or translate the source address may require different VPN configuration. TempoLens cannot bypass those restrictions.
-
-The pairing code contains a secret. Transfer it privately. Sync uses TLS with a pinned certificate fingerprint and a random bearer token. Reset pairing code on Ubuntu to revoke codes for all modes, then pair again. Forget removes a stored device snapshot; a still paired Mac uploads it again on its next sync.
-
-The paired Mac syncs on startup and approximately every 60 seconds on power or 120 seconds on battery while both trackers are running. It retains the last received snapshot when offline and retries when reachable. Enable Start TempoLens at login on both devices for automatic recovery after a restart and login. Ubuntu must have its sync server enabled. VPN connections and the network must be available. Activity remains on your devices. Data includes app identifiers, website domains, hourly foreground and background totals, and cached icons. Browser URLs and page titles are not included. Mac pairing credentials are stored in Keychain. Ubuntu data is stored under ~/.local/share/tempolens.
+Sync includes app identifiers, website domains, hourly activity, app inventory and cached icons. Browser URLs and page titles are excluded. Mac client credentials are stored in Keychain. Server credentials and Ubuntu client credentials are stored in private files in each app’s data directory.
 
 ## Timing and limitations
 

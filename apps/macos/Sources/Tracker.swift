@@ -120,6 +120,8 @@ final class Tracker: ObservableObject {
     @Published var mergeDevices = UserDefaults.standard.object(forKey: "mergeDevices") as? Bool ?? true {
         didSet { UserDefaults.standard.set(mergeDevices, forKey: "mergeDevices") }
     }
+    @Published var syncHost: SyncHost?
+    @Published var hostCode = ""
     @Published var syncStatus = "Not paired"
     @Published var pairing: Pairing?
     @Published var syncTransport = SyncTransport(rawValue: UserDefaults.standard.string(forKey: "syncTransport") ?? "") ?? .local
