@@ -21,6 +21,7 @@ footer{height:auto;flex-wrap:wrap;padding-bottom:32px;font-size:14px;color:var(-
 }
 @media(min-width:851px){#browsers .grid{grid-template-columns:repeat(2,1fr)}}
 #windows .link{margin-top:16px;font-size:14px;text-align:center}
+#mac .link,#ubuntu .link{margin-top:16px;font-size:14px;text-align:center}
 #mac .download-note{font-size:12px;line-height:1.45;margin:14px 0 0;color:var(--muted)}
 #mac .download-note strong{color:var(--ink);font-weight:650}
 #windows-setup{scroll-margin-top:24px}
