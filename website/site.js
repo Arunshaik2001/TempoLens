@@ -72,3 +72,7 @@ function openWindowsSetup(){
 }
 window.addEventListener('hashchange',openWindowsSetup)
 openWindowsSetup()
+
+if(!reduce.matches && matchMedia('(pointer:fine)').matches){
+ document.querySelectorAll('.grid>*').forEach(card=>card.addEventListener('pointermove',e=>{const r=card.getBoundingClientRect();card.style.setProperty('--mx',`${e.clientX-r.left}px`);card.style.setProperty('--my',`${e.clientY-r.top}px`)}))
+}
