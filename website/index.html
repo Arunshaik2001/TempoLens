@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TempoLens — Screen time across your devices</title><link rel="icon" href="logo.png"><link rel="stylesheet" href="style.css?v=6"><script defer src="site.js?v=6"></script></head>
+<body>
+<header><a class="brand" href="#"><img src="logo.png" alt="">TempoLens</a><nav><a href="#features">Features</a><a href="#browsers">Extensions</a><a href="#setup">Setup</a></nav><div class="right"><button id="theme" aria-label="Switch to light mode" title="Change appearance">☀</button><a class="small" href="#download">Download ↓</a></div></header>
+<main>
+<section class="hero">
+<svg id="waves" viewBox="0 0 1440 620" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="line"><stop stop-color="#7851ff"/><stop offset=".32" stop-color="#c6a1ff"/><stop offset=".68" stop-color="#9c78ff"/><stop offset="1" stop-color="#4987ff"/></linearGradient></defs></svg>
+<div class="intro"><span class="tag"><i></i> Free for Mac, Windows &amp; Ubuntu</span>
+<h1>Where did your <em>time</em> go?</h1>
+<p>See how much time you spend in apps and on websites<br class="wide"> across macOS, Windows and Ubuntu.</p>
+<div class="actions"><a id="primary" class="cta" href="#download">Choose a download</a><button class="watch"><svg width="18" height="18" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 6L14 10L8 14Z" fill="currentColor"/></svg>Watch demo</button></div>
+<a class="platforms" href="#download">All platforms and requirements ↗</a></div>
+<div class="frame"><button class="screen" aria-label="Play the full TempoLens demo"><img src="light.png" alt="Today dashboard showing hourly usage and app and website rankings"><img src="dark.png" alt=""></button></div>
+</section>
+<section class="wrap" id="features"><small>INSIGHTS</small><h2>From one hour to a whole week.</h2>
+<div class="grid"><article><b>Today</b><h3>Find your busiest hour</h3><div class="bars" aria-hidden="true"></div><p>Hover over the hourly chart to see when your activity peaked. Switch between foreground, background and combined time.</p></article>
+<article><b>Weekly insights</b><h3>See what changed</h3><div class="stats">28h 16m <span>↓ 12%</span></div><p>Compare weeks and explore ranked apps and domains. Enable optional notifications for a summary of each completed week.</p></article>
+<article><b>History</b><h3>Go back to any day</h3><div class="stats">3 <span>platforms</span></div><p>View one device or merge matching apps. Hover over Mixed to see the mode for each device. Closing a tab keeps its recorded time.</p></article></div>
+</section>
+<section class="wrap" id="browsers"><small>EXTENSIONS</small><h2>See inside your browser.</h2><p>Install TempoLens on your desktop first. Add the extension to each Brave or Chrome profile you use, then open a website and check for Connected in the popup.</p>
+<div class="grid"><a class="store" href="https://chromewebstore.google.com/detail/tempolens/jfpmaagjbeimnjdjijlpecpebfbfonnj"><b>Brave ↗</b>Chrome Web Store</a><a class="store" href="https://chromewebstore.google.com/detail/tempolens/jfpmaagjbeimnjdjijlpecpebfbfonnj"><b>Chrome ↗</b>Chrome Web Store</a></div>
+<p>Group domains across browsers or see each browser separately. Website time is already included in browser time. Private windows are excluded.</p></section>
+<section class="wrap" id="download"><small>DOWNLOAD</small><h2>Get TempoLens.</h2><p id="osnote"></p>
+<div class="grid"><article id="mac"><h3>macOS</h3><p>macOS 14+ · Apple Silicon and Intel</p><a class="cta" download href="media/TempoLens-Universal.zip">Download for Mac ↓</a></article>
+<article id="ubuntu"><h3>Ubuntu</h3><p>GNOME Shell 46–50 · Wayland supported</p><a class="cta" download href="media/TempoLens-Ubuntu.tar.gz">Download for Ubuntu ↓</a></article>
+<article id="windows"><h3>Windows</h3><p>Windows x64</p><a class="cta" download href="https://github.com/Arunshaik2001/TempoLens/releases/download/windows-1/TempoLens-Setup.exe">Download for Windows ↓</a><a class="link" href="#windows-setup">Installation steps →</a></article></div></section>
+<section class="wrap" id="setup"><small>SETUP</small><h2>Getting started</h2>
+<details><summary>How do I install on Mac?</summary><p>Unzip the download. If updating, choose Stop Tracker in the menu bar first. Move TempoLens to Applications and open it. This local build is ad hoc signed and macOS may block it. You can also build from the <a class="link" href="https://github.com/Arunshaik2001/TempoLens">source repository</a> with Xcode Command Line Tools. Intel hardware testing is pending.</p></details>
+<details><summary>How do I install on Ubuntu?</summary><p>Extract the archive, open a terminal inside the extracted folder and run</p><pre>sudo apt update
+sudo apt install python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-4.0 gir1.2-adw-1 openssl
+cd apps/ubuntu
+./install.sh</pre><p>Launch TempoLens and check the GNOME bridge in Settings. If disconnected, log out and back in, then run <code>gnome-extensions enable activity@tempolens.local</code>. For Snap Brave, see the <a class="link" href="https://github.com/Arunshaik2001/TempoLens/tree/main/apps/ubuntu">browser repair instructions</a>.</p></details>
+<details id="windows-setup"><summary>How do I install on Windows?</summary><p>Download TempoLens-Setup.exe for Windows x64. If updating, quit the running tracker from the system tray first. The installer is unsigned, so Windows may show a warning. The <a class="link" href="https://github.com/Arunshaik2001/TempoLens/releases/tag/windows-1">GitHub release</a> includes a SHA-256 checksum.</p><p>Run the installer and confirm installation for your Windows account. Setup registers the browser bridge. Open TempoLens when prompted or launch it from Start. Add the extension to each Brave or Chrome profile. Closing the dashboard keeps tracking active in the system tray. Hosting device sync requires OpenSSL, available with Git for Windows.</p></details>
+<details><summary>How do I sync devices?</summary><p>Open Device sync in Mac Settings or the Windows or Ubuntu sidebar. Choose Generate pairing code on the computer that stays online. Select Local Network, Tailscale or a VPN that allows devices to reach each other. Enable the server. On the other device choose Enter pairing code, select the same network and pair privately. Keep both trackers running. Mac hosting requires Python 3 from Xcode Command Line Tools and OpenSSL.</p></details>
+<details><summary>Why can totals exceed 24 hours?</summary><p>Foreground time stops after the idle threshold. Background time counts each running app while the device is awake and unlocked, including idle time. Apps and devices can run simultaneously, so combined totals can exceed elapsed time.</p></details>
+<details><summary>Where is my activity stored?</summary><p>History stays on your device until you pair with trusted devices. Sync shares hourly usage, app inventory, domains and icons over encrypted connections. Closing the dashboard leaves tracking running. Use the menu bar, Windows system tray or GNOME panel to pause or stop tracking.</p></details></section>
+</main>
+<footer>
+  <div class="dawn">
+    <div class="sky">
+      <a class="rising-brand" href="#" aria-label="TempoLens — back to top"><img src="logo.png" alt="">TempoLens</a>
+    </div>
+    <div class="horizon" aria-hidden="true"></div>
+  </div>
+  <a href="#">Back to top ↑</a><a href="https://github.com/Arunshaik2001/TempoLens">GitHub ↗</a></footer>
+<dialog><button id="close" aria-label="Close demo">×</button><video controls playsinline preload="none" src="media/demo.mp4"></video></dialog></body></html>

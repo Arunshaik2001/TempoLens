@@ -1,0 +1,6 @@
+.vercel/
+.DS_Store
+media/*
+!media/demo.mp4
+!media/TempoLens-Universal.zip
+!media/TempoLens-Ubuntu.tar.gz
