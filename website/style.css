@@ -25,6 +25,9 @@ footer{height:auto;flex-wrap:wrap;padding-bottom:32px;font-size:14px;color:var(-
 #mac .download-note{font-size:12px;line-height:1.45;margin:14px 0 0;color:var(--muted)}
 #mac .download-note strong{color:var(--ink);font-weight:650}
 #windows-setup{scroll-margin-top:24px}
+body{--pointer-x:50vw;--pointer-y:35vh;position:relative}
+body::before{content:"";position:fixed;z-index:-3;inset:0;pointer-events:none;background:radial-gradient(520px circle at var(--pointer-x) var(--pointer-y),#a98cff18,transparent 72%);opacity:0;transition:opacity .5s}
+body.pointer-active::before{opacity:1}
 .grid>*{--mx:50%;--my:50%;position:relative;overflow:hidden}
 .grid>*::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(240px circle at var(--mx) var(--my),#b69cff22,transparent 68%);opacity:0;transition:opacity .3s}
 .grid>*:hover::before{opacity:1}

@@ -74,5 +74,7 @@ window.addEventListener('hashchange',openWindowsSetup)
 openWindowsSetup()
 
 if(!reduce.matches && matchMedia('(pointer:fine)').matches){
+ document.body.classList.add('pointer-active')
+ document.addEventListener('pointermove',e=>{document.body.style.setProperty('--pointer-x',`${e.clientX}px`);document.body.style.setProperty('--pointer-y',`${e.clientY}px`)},{passive:true})
  document.querySelectorAll('.grid>*').forEach(card=>card.addEventListener('pointermove',e=>{const r=card.getBoundingClientRect();card.style.setProperty('--mx',`${e.clientX-r.left}px`);card.style.setProperty('--my',`${e.clientY-r.top}px`)}))
 }
