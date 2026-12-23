@@ -40,13 +40,14 @@ class HandoffTests(unittest.TestCase):
             server.handoff = cache
             with patch.object(sync.http.server, "ThreadingHTTPServer", Loopback):
                 server.start()
-            self.addCleanup(server.stop)
+            self.addCleanup(server.close)
             pair = sync_client.parse_pairing(server.pairing_code("192.168.1.1"), "local")
             pair.update(host="127.0.0.1", port=server.server.server_port)
             return server, pair
 
         def client(local):
             store = sync.SyncServer(root / local["platform"] / "client", lambda: copy.deepcopy(local))
+            self.addCleanup(store.close)
             store.icon_dir = store.root.parent / "Icons"
             return store
 
@@ -145,4 +146,4 @@ except ValueError:
                 self.assertEqual(result["devices"][0]["buckets"], pc["buckets"])
                 self.assertEqual(server.peers[mac["id"]]["buckets"], mac["buckets"])
             finally:
-                server.stop()
+                server.close()

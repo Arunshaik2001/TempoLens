@@ -29,6 +29,7 @@ class PairingRoles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sync_client.parse_pairing(code, "vpn")
             self.assertEqual(sync_client.parse_pairing(code, "local")["host"], "192.168.1.20")
+            server.close()
 
     def test_mac_helper_and_ubuntu_client(self):
         # Run the bundled helper in isolation with a loopback-only ephemeral listener.
@@ -69,6 +70,7 @@ sync_host.main(pathlib.Path(sys.argv[1]))
                     with ThreadPoolExecutor(1) as pool, patch.object(sync_client, "exchange", wraps=sync_client.exchange) as exchange:
                         for n in range(3):
                             if n == 1:
+                                client.close()
                                 client = sync.SyncServer(root / "client", lambda: local)
                             if n == 2:
                                 remote["buckets"] = {}
@@ -88,5 +90,6 @@ sync_host.main(pathlib.Path(sys.argv[1]))
                     with self.assertRaisesRegex(ValueError, "rejected"):
                         sync_client.sync_once(client, pair)
                 finally:
+                    client.close()
                     proc.stdin.close()
                     proc.wait(timeout=8)

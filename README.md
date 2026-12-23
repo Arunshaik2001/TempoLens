@@ -1,6 +1,6 @@
 # TempoLens
 
-TempoLens records foreground and background activity on Ubuntu GNOME and macOS. See [browser and profile setup](docs/browsers.md) for Brave, Chrome and Firefox. A paired Mac can sync with the Ubuntu dashboard over a trusted local network.
+TempoLens records foreground and background activity on Ubuntu GNOME, macOS and [Windows](apps/windows/README.md). See [browser and profile setup](docs/browsers.md) for Brave, Chrome and Firefox.
 
 ## Start on another computer
 
@@ -16,7 +16,8 @@ For an existing clean checkout, run `git switch main` and `git pull --ff-only` b
 | --- | --- |
 | [apps/macos](apps/macos) | SwiftUI dashboard, tracker, sync client and server, and native messaging host |
 | [apps/ubuntu](apps/ubuntu) | GTK dashboard, GNOME bridge, Python host, sync client and server |
-| [shared/browser-extension](shared/browser-extension) | One Manifest V3 extension used by both builds |
+| [apps/windows](apps/windows/README.md) | Qt dashboard, Windows tracker, browser bridge and device sync |
+| [shared/browser-extension](shared/browser-extension) | Manifest V3 extension shared across platforms |
 | [tests](tests) | Synthetic activity and native messaging checks |
 | [docs](docs/development.md) | Device integration, debugging and open work |
 

@@ -297,6 +297,12 @@ class SyncServer:
             self.sync_times.pop(ident, None)
             self.peer_store.forget(ident)
 
+    def close(self):
+        """Release persistent stores when this instance will no longer be reused."""
+        self.stop()
+        self.publisher.db.close()
+        self.peer_store.db.close()
+
     def stop(self):
         if self.server:
             self.server.shutdown()

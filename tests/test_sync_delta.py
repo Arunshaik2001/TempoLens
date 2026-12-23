@@ -44,7 +44,7 @@ class SyncTests(unittest.TestCase):
         self.servers.append(self.server)
 
     def tearDown(self):
-        for server in self.servers: server.stop()
+        for server in self.servers: server.close()
         self.patch.stop()
         self.temp.cleanup()
 
