@@ -2,7 +2,7 @@
 
 ## Project overview
 
-TempoLens is a local activity tracker for macOS and Ubuntu GNOME. It records app and website time, displays daily and weekly reports, and synchronizes devices over a trusted network. Start with README.md, docs/development.md, docs/browsers.md, docs/sync.md and apps/ubuntu/README.md for user setup and protocol details.
+TempoLens is a local activity tracker for Windows, macOS and Ubuntu GNOME. It records app and website time, displays daily and weekly reports, and synchronizes devices over a trusted network. Start with README.md, docs/development.md, docs/browsers.md, docs/sync.md and the platform READMEs under apps/.
 
 ## Source map
 
@@ -15,6 +15,8 @@ TempoLens is a local activity tracker for macOS and Ubuntu GNOME. It records app
 - Ubuntu grouping.py, browser_activity.py and weekly.py handle reporting. sync.py, sync_client.py and sync_delta.py implement synchronization. native-host.py receives extension messages.
 - shared/browser-extension contains the shared Manifest V3 worker and popup. shared/package_browser.py packages browser releases. Store assets live under store/.
 - tests/ contains synthetic Python, Swift and browser tests.
+- apps/windows/app.py owns the PySide6 dashboard, tray, focus hook, notifications, settings and device sync. controls.py implements the ambient canvas, switches, pickers, segmented controls and hourly chart. tracker.py samples Win32 windows and idle time without reading window titles. native-host.py handles browser reports. build_icon.py and install.ps1 package the desktop app and bridge.
+- Windows and Ubuntu share apps/ubuntu/activity_core.py for timing, browser reports, history and snapshots, plus grouping.py, weekly.py, browser_activity.py, extension_ids.py and the sync modules. Keep these imports independent of GTK and test changes on both platforms.
 
 ## Build and install
 
@@ -26,6 +28,16 @@ On macOS 14 or later, install Xcode Command Line Tools. Run from the repository 
 The build script compiles Swift sources, creates the icon, bundles the extension and Python sync resources, and ad hoc signs the app. Mac hosting needs Python 3 and OpenSSL. Use apps/macos/Update TempoLens.command for local installation. Stop the running tracker and back up Application Support/TempoLens before replacement. Keep the bundle identifier stable. Preserve history and credentials.
 
 On Ubuntu GNOME, follow apps/ubuntu/README.md. From apps/ubuntu install the dependencies with apt, then run ./install.sh. The installer registers the desktop launcher, native hosts and GNOME extension. A new GNOME login may be needed to load the bridge. Use repair-browser.py for Snap Brave setup as documented. Ubuntu visual and integration checks require a real GNOME session.
+
+### Windows
+
+Use x64 Python 3.12 and PowerShell from the repository root. See apps/windows/README.md. Install dependencies with `py -3 -m pip install psutil PySide6-Essentials pyinstaller`. Build with `./apps/windows/install.ps1 -BuildOnly`. Choose Stop Tracker in the tray before running `./apps/windows/install.ps1 -InstallBuilt`. Closing the dashboard leaves tracking active. Never run a second tracker against the same data.
+
+Keep %LOCALAPPDATA%\Programs\TempoLens separate from %LOCALAPPDATA%\TempoLens, which holds history, device identity, sync stores and secrets. Preserve both the user data and HKCU browser host registrations during upgrades. Chrome, Brave and Firefox use com.tempolens.host and Bridge.exe. Hosting needs OpenSSL. Focus changes trigger checks, with reconciliation every 5 seconds on power or 15 seconds on battery.
+
+Run `py -3 -m unittest discover -s tests -v` with OpenSSL on PATH. tests/test_windows.py and tests/test_windows_dashboard.py use temporary storage. Check Today, Weekly insights, History, Applications, Browsers, Device sync and Settings in both themes. Verify reduced motion, long rankings, browser close/reopen, tray exit, lock and resume, and pairing with the other platforms. Keep release binaries out of Git. The PyInstaller dashboard requires its entire output directory.
+
+Run `./apps/windows/package.ps1` to produce the unsigned x64 TempoLens-Setup.exe and its SHA-256 checksum in apps/windows/build/release. setup.py installs the desktop directory, browser bridge and Start menu shortcut without requiring Python on the user's PC. Keep setup.py and install.ps1 registrations aligned. Verify the installer on a clean Windows account before distribution.
 
 ## Tracking and data
 
