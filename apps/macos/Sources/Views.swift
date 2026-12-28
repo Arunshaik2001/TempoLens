@@ -317,7 +317,7 @@ struct Shell: View {
                     Color(red: 0.19, green: 0.16, blue: 0.32),
                     Color(red: 0.13, green: 0.15, blue: 0.25),
                     Color(red: 0.08, green: 0.20, blue: 0.26)
-                ] : [Ink.accent.opacity(0.15), Ink.card], startPoint: .topLeading, endPoint: .bottomTrailing))
+                ] : [Ink.card, Ink.card], startPoint: .topLeading, endPoint: .bottomTrailing))
             }.overlay(RoundedRectangle(cornerRadius: 20).stroke(Ink.accent.opacity(0.20)))
     }
     func rankingPair(_ apps: [ActivityRow], _ sites: [ActivityRow]) -> some View {
@@ -818,10 +818,10 @@ private struct ReportTimeInfo: View {
                 if hovering {
                     Text(hint)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Ink.tooltipText)
                         .fixedSize()
                         .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(Color.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 8))
+                        .background(Ink.tooltip, in: RoundedRectangle(cornerRadius: 8))
                         .offset(x: 28)
                         .allowsHitTesting(false)
                 }
