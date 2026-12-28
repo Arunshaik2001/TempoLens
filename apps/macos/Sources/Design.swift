@@ -10,17 +10,17 @@ enum Ink {
             return NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
         })
     }
-    static let badge = adaptive((0.82, 0.855, 0.93), (1, 1, 1))
-    static let selection = adaptive((0.242, 0.207, 0.390), (0.39, 0.28, 0.80))
-    static let bg = adaptive((0.0471, 0.0627, 0.1020), (0.965, 0.965, 0.985))
-    static let side = adaptive((0.0784, 0.0980, 0.1608), (0.935, 0.935, 0.965))
+    static let badge = adaptive((0.82, 0.855, 0.93), (0.969, 0.973, 0.980))
+    static let selection = adaptive((0.242, 0.207, 0.390), (0.906, 0.882, 1.000))
+    static let bg = adaptive((0.0471, 0.0627, 0.1020), (1, 1, 1))
+    static let side = adaptive((0.0784, 0.0980, 0.1608), (0.969, 0.973, 0.980))
     static let card = adaptive((0.1098, 0.1373, 0.2000), (1, 1, 1))
-    static let line = adaptive((0.2078, 0.2510, 0.3490), (0.86, 0.86, 0.91))
-    static let text = adaptive((0.9529, 0.9608, 0.9882), (0.15, 0.14, 0.22))
-    static let muted = adaptive((0.7137, 0.7569, 0.8431), (0.39, 0.39, 0.49))
-    static let accent = adaptive((0.7333, 0.6549, 1.0000), (0.39, 0.28, 0.80))
-    static let mint = adaptive((0.3843, 0.8745, 0.7490), (0.12, 0.55, 0.43))
-    static let blue = adaptive((0.4902, 0.7922, 1.0000), (0.18, 0.42, 0.83))
+    static let line = adaptive((0.2078, 0.2510, 0.3490), (0.847, 0.867, 0.902))
+    static let text = adaptive((0.9529, 0.9608, 0.9882), (0.094, 0.125, 0.169))
+    static let muted = adaptive((0.7137, 0.7569, 0.8431), (0.349, 0.396, 0.475))
+    static let accent = adaptive((0.7333, 0.6549, 1.0000), (0.357, 0.235, 0.769))
+    static let mint = adaptive((0.3843, 0.8745, 0.7490), (0.031, 0.478, 0.357))
+    static let blue = adaptive((0.4902, 0.7922, 1.0000), (0.078, 0.345, 0.651))
 }
 // Resolve against the view environment so a manual appearance override
 // also works when the system is using the other color scheme.
@@ -295,7 +295,7 @@ struct SmoothSegments<Value: Hashable>: View {
                         .background {
                             if selection == item.1 {
                                 RoundedRectangle(cornerRadius: 7)
-                                    .fill(scheme == .dark ? Ink.selection : Ink.accent.opacity(0.19))
+                                    .fill(Ink.selection)
                                     .overlay(RoundedRectangle(cornerRadius: 7).stroke(Ink.accent.opacity(0.25)))
                                     .matchedGeometryEffect(id: "selection", in: indicator)
                             }

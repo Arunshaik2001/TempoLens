@@ -317,8 +317,8 @@ struct Shell: View {
                     Color(red: 0.19, green: 0.16, blue: 0.32),
                     Color(red: 0.13, green: 0.15, blue: 0.25),
                     Color(red: 0.08, green: 0.20, blue: 0.26)
-                ] : [Ink.accent.opacity(0.15), Ink.card], startPoint: .topLeading, endPoint: .bottomTrailing))
-            }.overlay(RoundedRectangle(cornerRadius: 20).stroke(Ink.accent.opacity(0.20)))
+                ] : [Ink.card, Ink.card], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }.overlay(RoundedRectangle(cornerRadius: 20).stroke(Ink.line))
     }
     func rankingPair(_ apps: [ActivityRow], _ sites: [ActivityRow]) -> some View {
         ViewThatFits(in: .horizontal) {
@@ -769,7 +769,8 @@ struct HourChart: View {
                             .font(.system(size: 11, weight: .semibold, design: .rounded))
                             .foregroundStyle(Ink.text)
                             .padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(.regularMaterial, in: Capsule())
+                            .background(Ink.card, in: Capsule())
+                            .overlay(Capsule().stroke(Ink.line))
                             .fixedSize()
                             .position(x: min(max(80, CGFloat(hour) * (width + 3) + width / 2), max(80, geo.size.width - 80)),
                                       y: 12)
@@ -818,10 +819,11 @@ private struct ReportTimeInfo: View {
                 if hovering {
                     Text(hint)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Ink.text)
                         .fixedSize()
                         .padding(.horizontal, 10).padding(.vertical, 7)
-                        .background(Color.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 8))
+                        .background(Ink.card, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Ink.line))
                         .offset(x: 28)
                         .allowsHitTesting(false)
                 }
